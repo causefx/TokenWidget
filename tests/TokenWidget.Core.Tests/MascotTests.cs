@@ -1,17 +1,21 @@
+using TokenWidget.Core.Activity;
 using TokenWidget.Core.Usage;
 using Xunit;
 
 public class MascotTests
 {
     [Theory]
-    [InlineData(true, 100, Severity.Critical, true, MascotMood.Confused)]
-    [InlineData(false, 100, Severity.Critical, true, MascotMood.Sleeping)]
-    [InlineData(false, 95, Severity.Critical, true, MascotMood.Panic)]
-    [InlineData(false, 80, Severity.Warning, true, MascotMood.Sweating)]
-    [InlineData(false, 30, Severity.Normal, true, MascotMood.Working)]
-    [InlineData(false, 30, Severity.Normal, false, MascotMood.Calm)]
-    public void MoodFollowsTheMostUrgentThing(bool lost, double fill, Severity worst, bool working, MascotMood expected) =>
-        Assert.Equal(expected, MascotRules.Mood(lost, fill, worst, working));
+    [InlineData(true, 100, Severity.Critical, ClaudeCodeState.NeedsApproval, MascotMood.Confused)]
+    [InlineData(false, 100, Severity.Critical, ClaudeCodeState.NeedsApproval, MascotMood.Sleeping)]
+    [InlineData(false, 95, Severity.Critical, ClaudeCodeState.NeedsApproval, MascotMood.Approval)]
+    [InlineData(false, 95, Severity.Critical, ClaudeCodeState.YourTurn, MascotMood.YourTurn)]
+    [InlineData(false, 95, Severity.Critical, ClaudeCodeState.Working, MascotMood.Panic)]
+    [InlineData(false, 80, Severity.Warning, ClaudeCodeState.Working, MascotMood.Sweating)]
+    [InlineData(false, 30, Severity.Normal, ClaudeCodeState.Working, MascotMood.Working)]
+    [InlineData(false, 30, Severity.Normal, ClaudeCodeState.YourTurn, MascotMood.YourTurn)]
+    [InlineData(false, 30, Severity.Normal, ClaudeCodeState.Idle, MascotMood.Calm)]
+    public void MoodFollowsTheMostUrgentThing(bool lost, double fill, Severity worst, ClaudeCodeState claude, MascotMood expected) =>
+        Assert.Equal(expected, MascotRules.Mood(lost, fill, worst, claude));
 
     // Every clip has 6 frames; panic's telling frame is 2.
     private static MascotPlayer Player() => new(m => new MascotClip(6, m == MascotMood.Panic ? 2 : 0), fps: 10);

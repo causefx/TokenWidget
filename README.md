@@ -30,8 +30,9 @@ settings stay in `%LOCALAPPDATA%\TokenWidget`; delete that folder too to remove 
 - **Tray**: the session (and optionally the week) as a number in the tray icon.
 - **Taskbar**: session and week next to the tray, in five styles (rings, minimal, compact, capsule,
   classic), with size, names, and a background to choose from. Turn on Clawd, Claude Code's mascot,
-  and it sits before the numbers: calm, busy while Claude Code answers, sweating and panicking near
-  your limits, asleep until a limit resets, puzzled when the sign-in is gone.
+  and it sits before the numbers: calm, busy while Claude Code works, waving when it's your turn,
+  ringing a bell when Claude Code waits for your approval (with an optional Claude Code hook),
+  sweating and panicking near your limits, asleep until a limit resets, puzzled when the sign-in is gone.
 - **Widgets board** (Win+W): a Claude usage widget in three sizes.
 - **Colors**: presets from TokenEater or your own, and the warning and critical levels.
 

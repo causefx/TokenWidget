@@ -1,33 +1,36 @@
+using TokenWidget.Core.Activity;
+
 namespace TokenWidget.Core.Usage;
 
 /// What Clawd, Claude Code's mascot on the taskbar label, is doing. Each mood has its own 4-second
 /// loop (src/TokenWidget/Assets/Mascot, made in art/mascot), and every loop starts on the same pose.
-public enum MascotMood { Calm, Working, Sweating, Panic, Sleeping, Confused }
+/// YourTurn: Claude Code finished and waits for your message. Approval: it waits for you to allow a tool.
+public enum MascotMood { Calm, Working, Sweating, Panic, Sleeping, Confused, YourTurn, Approval }
 
 public static class MascotRules
 {
     /// The mood for the moment. Most urgent first:
     /// lost: TokenWidget can't tell the usage (sign-in expired, no sign-in, offline with old numbers) → confused;
-    /// a limit used up → sleeping until it resets; the worst severity (from the levels in Settings)
-    /// → panic or sweating; Claude Code answered in the last few minutes → working; otherwise calm.
-    public static MascotMood Mood(bool lost, double highestFill, Severity worst, bool working) =>
+    /// a limit used up → sleeping until it resets; Claude Code waits for your approval, then for your
+    /// message (the label shows the usage anyway, so what only Clawd can tell comes first); the worst
+    /// severity (from the levels in Settings) → panic or sweating; Claude Code at work → working; otherwise calm.
+    public static MascotMood Mood(bool lost, double highestFill, Severity worst, ClaudeCodeState claude) =>
         lost ? MascotMood.Confused
         : highestFill >= 100 ? MascotMood.Sleeping
+        : claude == ClaudeCodeState.NeedsApproval ? MascotMood.Approval
+        : claude == ClaudeCodeState.YourTurn ? MascotMood.YourTurn
         : worst == Severity.Critical ? MascotMood.Panic
         : worst == Severity.Warning ? MascotMood.Sweating
-        : working ? MascotMood.Working
+        : claude == ClaudeCodeState.Working ? MascotMood.Working
         : MascotMood.Calm;
-
-    /// Claude Code counts as working this long after its last answer.
-    public static readonly TimeSpan WorkingFor = TimeSpan.FromMinutes(5);
 
     /// How long Clawd stands in his start pose between two loops. He always rests there, never
     /// mid-motion: a drop or a Z held in the air looks stuck. So the moods that need to show keep
     /// their rests short, and calm takes a long one (he blinks now and then).
     public static TimeSpan Rest(MascotMood mood) => mood switch
     {
-        MascotMood.Panic => TimeSpan.FromSeconds(0.5),
-        MascotMood.Working or MascotMood.Sweating or MascotMood.Sleeping => TimeSpan.FromSeconds(1),
+        MascotMood.Panic or MascotMood.Approval => TimeSpan.FromSeconds(0.5),
+        MascotMood.Working or MascotMood.Sweating or MascotMood.Sleeping or MascotMood.YourTurn => TimeSpan.FromSeconds(1),
         MascotMood.Confused => TimeSpan.FromSeconds(2),
         _ => TimeSpan.FromSeconds(8),
     };

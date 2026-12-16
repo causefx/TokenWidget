@@ -36,11 +36,16 @@ glow, no text. Ends in exactly the starting pose for a seamless loop." In betwee
 | Mood | Shown when | Middle of the prompt |
 |---|---|---|
 | calm | nothing else applies | Calm idle loop: it gently bobs up and down by one pixel, blinks its two eyes once, and its four little legs shuffle in place. |
-| working | Claude Code answered in the last 5 minutes | Busy working loop: its side arms type rapidly up and down as if on a keyboard, its four legs tap quickly, its body bounces with energy, and a few tiny white square pixels pop up above its head like sparks of thought. |
+| working | a Claude Code session is on a turn (thinking or running a tool) | Busy working loop: its side arms type rapidly up and down as if on a keyboard, its four legs tap quickly, its body bounces with energy, and a few tiny white square pixels pop up above its head like sparks of thought. |
 | sweating | a limit at the warning level | Nervous loop: it shivers quickly side to side by one pixel, its eye pixels shift to look sideways, and one large light blue pixel-art sweat drop, shaped like a teardrop, appears at the top right corner of its head, slides down its side and disappears, then a second drop does the same. |
 | panic | a limit at the critical level | Panic loop: it jumps up and down frantically, shakes side to side, waves its side arms, and a red square-pixel exclamation mark flashes above its head. ("no letters" instead of "no text") |
 | sleeping | a limit used up, until it resets | Sleeping loop: its eyes close into thin flat lines, its body slowly squashes and stretches as it breathes, and small white square-pixel Z shapes float up from its head and fade, then its eyes open again at the end. (no "no text") |
 | confused | the sign-in is missing or expired, or the numbers are lost | Confused loop: it tilts its body left then right, looks around, and a white square-pixel question mark blinks above its head. (no "no text") |
+| yourturn | a Claude Code session finished its turn in the last 10 minutes | Your-turn loop: it looks up at the viewer and happily waves one side arm up and down, and a small white square-pixel speech bubble pops up above its head with three dark square dots that appear one at a time, then the bubble disappears and it lowers its arm. ("no letters" instead of "no text") |
+| approval | Claude Code waits for you to allow a tool (needs the approval hook) | Asking-permission loop: it hops eagerly on its four little legs and raises one side arm high as if raising a hand to ask, while a small bright yellow square-pixel bell appears above its head and rings, swinging left and right twice, then the bell disappears and it lowers its arm. |
+
+The box was widened on the right (874 to 904) for approval's bell, which makes the sprites 89 px wide;
+its widest swings (4 frames) still lose the tip of the bell.
 
 The first sweating take, with "two small light blue square pixel sweat drops fall from the top of
 its head", drew crosses that read as sparkles; the teardrop prompt above replaced it.

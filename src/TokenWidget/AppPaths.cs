@@ -28,6 +28,14 @@ public static class AppPaths
 
     /// Test runs keep their preferences next to the test store, so they never change the real ones.
     public static string Prefs => IsOverridden ? Store + ".settings.json" : Path.Combine(Folder, "settings.json");
+
+    /// Where Claude Code's approval hook drops a file when a permission prompt opens (ApprovalHook).
+    public static string Asking => IsOverridden ? Store + ".asking" : Path.Combine(Folder, "Asking");
+
+    /// Claude Code's user settings, where the approval hook goes. Test runs use their own copy, or none.
+    public static string? ClaudeSettings =>
+        IsOverridden ? (IsTestStore ? Store + ".claude-settings.json" : null)
+        : Path.Combine(Core.Usage.ClaudeCredentialsFile.ConfigFolder(), "settings.json");
 }
 
 /// Small preferences, saved as a JSON file next to the data, so a test run keeps its own copy.

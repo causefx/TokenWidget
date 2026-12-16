@@ -23,6 +23,8 @@ public sealed partial class TaskbarSettingsPage : Page
         Fill(LabelSizeBox, LabelSizes, Prefs.Current.LabelSize);
         LabelPlateSwitch.IsOn = Prefs.Current.LabelPlate;
         LabelMascotSwitch.IsOn = Prefs.Current.LabelMascot;
+        ApprovalHookSwitch.IsOn = ApprovalHookSetup.IsOn;
+        ApprovalHookCard.IsEnabled = LabelMascotSwitch.IsOn;
         Loaded += (_, _) => DrawLabelPreview();
         ActualThemeChanged += (_, _) => DrawLabelPreview();
         App.Model.PropertyChanged += OnModelForPreview;
@@ -56,6 +58,22 @@ public sealed partial class TaskbarSettingsPage : Page
 
     private static string Chosen(ComboBox box, string fallback) => box.SelectedItem is ComboBoxItem { Tag: string id } ? id : fallback;
 
+    private string? _approvalDescription;  // the card's own text, shown again once an error is fixed
+
+    /// Adds or removes the hook in Claude Code's settings. If that fails, the switch goes back and the
+    /// card says why.
+    private void OnApprovalHookToggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        _approvalDescription ??= ApprovalHookCard.Description as string ?? "";
+        var error = ApprovalHookSetup.Set(ApprovalHookSwitch.IsOn);
+        ApprovalHookCard.Description = error ?? _approvalDescription;
+        if (error is null) return;
+        _loading = true;
+        ApprovalHookSwitch.IsOn = ApprovalHookSetup.IsOn;
+        _loading = false;
+    }
+
     private void OnLabelLookChanged(object sender, SelectionChangedEventArgs e) => SaveLabelLook();
 
     private void OnLabelLookToggled(object sender, RoutedEventArgs e) => SaveLabelLook();
@@ -70,6 +88,7 @@ public sealed partial class TaskbarSettingsPage : Page
         prefs.LabelSize = Chosen(LabelSizeBox, prefs.LabelSize);
         prefs.LabelPlate = LabelPlateSwitch.IsOn;
         prefs.LabelMascot = LabelMascotSwitch.IsOn;
+        ApprovalHookCard.IsEnabled = LabelMascotSwitch.IsOn;
         if (!AppPaths.IsOverridden) prefs.Save();
         App.UpdateTaskbar();
         DrawLabelPreview();

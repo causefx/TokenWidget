@@ -74,6 +74,10 @@ public partial class AppModel : ObservableObject
     [ObservableProperty]
     public partial bool IsScanningActivity { get; set; }
 
+    /// What Claude Code is doing right now (working, your turn, waiting for approval), for Clawd. ClaudeWatch keeps it.
+    [ObservableProperty]
+    public partial Core.Activity.ClaudeCodeState ClaudeCode { get; set; }
+
     partial void OnPageChanged(SidebarPage value)
     {
         if (!AppPaths.IsOverridden) { Prefs.Current.LastPage = value.Id(); Prefs.Current.Save(); }

@@ -66,6 +66,8 @@ public partial class App : Application
         // Claude Code's session logs on this PC: local files only. Test runs read the seeded copy.
         Activity = new ActivityService(Model, store, MainWindow.DispatcherQueue);
         Activity.Start();
+        // What Claude Code is doing right now, for Clawd: the ends of the logs every two seconds.
+        new ClaudeWatch(Model, MainWindow.DispatcherQueue).Start();
         AppUpdates.Start(MainWindow.DispatcherQueue);
 
         // The widget provider serves the board from the same state. Registered whenever the process
@@ -132,8 +134,8 @@ public partial class App : Application
         {
             if (e.PropertyName is nameof(AppModel.State) or nameof(AppModel.Now)) UpdateTray();
             if (e.PropertyName is nameof(AppModel.State)) UpdateTaskbar();
-            // Clawd works while Claude Code answers, and stops a few minutes after.
-            else if (e.PropertyName is nameof(AppModel.Activity) or nameof(AppModel.Now) && _labelMood is { } shown && MoodOf(Model) != shown) UpdateTaskbar();
+            // Clawd follows Claude Code: working, your turn, waiting for approval.
+            else if (e.PropertyName is nameof(AppModel.ClaudeCode) or nameof(AppModel.Now) && _labelMood is { } shown && MoodOf(Model) != shown) UpdateTaskbar();
         };
     }
 
@@ -190,7 +192,7 @@ public partial class App : Application
     }
 
     /// Clawd's mood from what the app knows now: whether it can tell the usage at all, the fullest
-    /// limit, the worst severity with the levels in Settings, and Claude Code answering lately.
+    /// limit, the worst severity with the levels in Settings, and what Claude Code is doing (ClaudeWatch).
     public static MascotMood MoodOf(AppModel model)
     {
         var state = model.State;
@@ -200,8 +202,7 @@ public partial class App : Application
         var main = summary?.Main ?? [];
         var worst = main.Select(UsageColors.Of).DefaultIfEmpty(Severity.Normal).Max();
         var fullest = main.Select(m => m.Fill).DefaultIfEmpty(0).Max();
-        var working = model.Activity?.Active.Any(a => model.Now - a.LastAnswer <= MascotRules.WorkingFor) == true;
-        return MascotRules.Mood(lost, fullest, worst, working);
+        return MascotRules.Mood(lost, fullest, worst, model.ClaudeCode);
     }
 
     /// "Claude · Session 42% · Week 18%" and, on a second line, when the session resets.

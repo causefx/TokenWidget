@@ -1,3 +1,4 @@
+using TokenWidget.Core.Activity;
 using System.Text.Json;
 using TokenWidget.Controls;
 using TokenWidget.Core.Usage;
@@ -135,8 +136,18 @@ public static partial class SelfTest
                 $"{slot} in {withClawd.Width}x{withClawd.Height}, {ink} pixels of ink");
         }
         Check("Clawd's mood follows the usage", App.MoodOf(model) is MascotMood.Calm or MascotMood.Working
-            && MascotRules.Mood(false, 100, Severity.Critical, true) == MascotMood.Sleeping
-            && MascotRules.Mood(false, 90, Severity.Critical, false) == MascotMood.Panic, App.MoodOf(model).ToString());
+            && MascotRules.Mood(false, 100, Severity.Critical, ClaudeCodeState.Working) == MascotMood.Sleeping
+            && MascotRules.Mood(false, 90, Severity.Critical, ClaudeCodeState.Idle) == MascotMood.Panic, App.MoodOf(model).ToString());
+        {
+            var was = model.ClaudeCode;
+            model.ClaudeCode = ClaudeCodeState.YourTurn;
+            var turn = App.MoodOf(model);
+            model.ClaudeCode = ClaudeCodeState.NeedsApproval;
+            var asking = App.MoodOf(model);
+            model.ClaudeCode = was;
+            Check("Clawd waves when it's your turn and rings when Claude Code needs approval",
+                turn == MascotMood.YourTurn && asking == MascotMood.Approval, $"{turn}, {asking}");
+        }
         var weekOnlyPlan = model.Summary! with { Main = [.. model.Summary!.Main.Where(m => m.Id != "session")] };
         Check("session only on a plan without a session still shows the week",
             TaskbarArt.Items(weekOnlyPlan, LabelLook.Default with { Show = LabelShow.Session }) is [{ Caption: "Week" }]);
@@ -284,6 +295,22 @@ public static partial class SelfTest
         await Task.Delay(300);
         Check("turning Clawd on saves it and puts him in the preview", Prefs.Current.LabelMascot && preview.Width > plainWidth,
             $"preview {plainWidth} -> {preview.Width}");
+        {
+            var hookSwitch = Find<ToggleSwitch>(window.RootElement).First(s => s.Name == "ApprovalHookSwitch");
+            var settingsFile = AppPaths.ClaudeSettings!;
+            File.WriteAllText(settingsFile, "{\n  \"model\": \"opus\"\n}\n");
+            hookSwitch.IsOn = true;
+            await Task.Delay(200);
+            var added = File.ReadAllText(settingsFile);
+            hookSwitch.IsOn = false;
+            await Task.Delay(200);
+            var removed = File.ReadAllText(settingsFile);
+            Check("the approval switch adds the hook to Claude Code's settings and takes it out again",
+                ApprovalHook.IsIn(added) && added.Contains("\"model\": \"opus\"") && !ApprovalHook.IsIn(removed) && removed.Contains("\"model\": \"opus\""),
+                $"{added.Length} -> {removed.Length} chars");
+            File.Delete(settingsFile);
+            File.Delete(settingsFile + ".tokenwidget-backup");
+        }
         mascotSwitch.IsOn = false;
         await Task.Delay(200);
         Check("Settings has the taskbar switches", Find<TextBlock>(window.RootElement).Any(t => t.Text == "Usage on the taskbar")

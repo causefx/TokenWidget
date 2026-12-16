@@ -1,6 +1,6 @@
 {
   "fps": 12,
-  "width": 84,
+  "width": 89,
   "height": 96,
   "columns": 8,
   "states": {
@@ -27,6 +27,14 @@
     "confused": {
       "frames": 48,
       "still": 23
+    },
+    "yourturn": {
+      "frames": 48,
+      "still": 34
+    },
+    "approval": {
+      "frames": 48,
+      "still": 20
     }
   }
 }

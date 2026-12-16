@@ -128,6 +128,7 @@ public static class AppUpdates
         if (AppPaths.IsOverridden) return;   // a test install leaves the real sign-in item and widget alone
         try { LoginItem.Set(false); } catch (Exception) { }
         try { Widgets.WidgetSetup.Unregister(); } catch (Exception) { }
+        try { if (ApprovalHookSetup.IsOn) ApprovalHookSetup.Set(false); } catch (Exception) { }
     }
 
     private static void Set(string status)
