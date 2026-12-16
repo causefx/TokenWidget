@@ -19,7 +19,7 @@ You need [Claude Code](https://claude.com/claude-code) signed in on the same PC:
 its sign-in (read only) and asks Anthropic for your usage, nothing else.
 
 TokenWidget updates itself: it checks GitHub for a new version every few hours, downloads it in
-the background, and asks before restarting (Settings > Updates, or the tray menu).
+the background, and asks before restarting (Settings > About > Updates, or the tray menu).
 
 To uninstall, use Settings > Apps > Installed apps > TokenWidget. Your saved usage history and
 settings stay in `%LOCALAPPDATA%\TokenWidget`; delete that folder too to remove everything.
