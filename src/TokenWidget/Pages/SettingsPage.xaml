@@ -59,7 +59,8 @@
                 <StackPanel Spacing="{StaticResource SpaceXs}" ui:GridProbe.Area="page" ui:GridProbe.Name="taskbar-cards">
                     <toolkit:SettingsExpander
                         x:Name="LabelExpander"
-                        Description="Session and week next to the tray, or above it when the taskbar is on the side of the screen."
+                        Description="Session and week next to the tray, or above it when the taskbar is on the side of the screen. Its style, size, and names are below."
+                        IsExpanded="True"
                         Header="Usage on the taskbar">
                         <toolkit:SettingsExpander.HeaderIcon>
                             <FontIcon Glyph="&#xE75B;" />
