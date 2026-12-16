@@ -93,8 +93,10 @@ internal static class TaskbarArt
     {
         look ??= LabelLook.Default;
         if (summary is null) return [];
-        return [.. summary.Main
-            .Where(m => look.Show switch { LabelShow.Session => m.Id == "session", LabelShow.Week => m.Id != "session", _ => true })
+        var shown = summary.Main.Where(m => look.Show switch { LabelShow.Session => m.Id == "session", LabelShow.Week => m.Id != "session", _ => true }).ToList();
+        // A plan without that window (Claude Ultra has no session) shows what it has, not nothing.
+        if (shown.Count == 0) shown = [.. summary.Main];
+        return [.. shown
             .Select(m =>
             {
                 var session = m.Id == "session";
@@ -222,7 +224,7 @@ internal static class TaskbarArt
                         var r = (d - stroke) / 2;
                         c.Arc(cx, cy, r, stroke, 0, 360, palette.Track);
                         c.Arc(cx, cy, r, stroke, -90, 360 * Part(item.Fill), palette.Fill(item.Severity));
-                        c.Text(number, x, y, bw, d, S(numberPx), TextWeight.Semibold, palette.Text);
+                        c.Text(number, x, y, bw, d, S(numberPx), TextWeight.Semibold, palette.Value(item.Severity));
                         if (caption > 0) c.Text(item.Caption, x, y + d, bw, caption, S(captionPx), TextWeight.Regular, palette.Secondary);
                     }));
                 }

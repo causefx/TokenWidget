@@ -101,12 +101,15 @@ public static partial class SelfTest
         foreach (var style in Enum.GetValues<LabelStyle>())
             foreach (var size in new[] { 0.9f, 1f, 1.15f })
                 foreach (var scale in new[] { 1f, 1.5f })
+                foreach (var plate in new[] { false, true })
+                foreach (var names in new[] { LabelNames.Full, LabelNames.None })
                 {
-                    var look = new LabelLook(style, size, LabelShow.Both, LabelNames.Full, Plate: style == LabelStyle.Minimal);
+                    var look = new LabelLook(style, size, LabelShow.Both, names, plate);
                     var styled = TaskbarArt.Items(model.Summary, look);
                     using var flatLabel = TaskbarArt.Label(styled, palette, vertical: false, scale, 48 * scale, hover: false, look);
                     using var sideLabel = TaskbarArt.Label(styled, palette, vertical: true, scale, 48 * scale, hover: false, look);
-                    if (flatLabel.Height > 44 * scale || sideLabel.Width > 48 * scale) misfits.Add($"{style} {size} @{scale}: {flatLabel.Width}x{flatLabel.Height}, {sideLabel.Width}x{sideLabel.Height}");
+                    if (flatLabel.Height > 44 * scale || sideLabel.Width > 48 * scale)
+                        misfits.Add($"{style} {size} @{scale} {names}{(plate ? " plate" : "")}: {flatLabel.Width}x{flatLabel.Height}, {sideLabel.Width}x{sideLabel.Height}");
                 }
         Check("every label style fits the taskbar", misfits.Count == 0, string.Join("; ", misfits));
         var sessionOnly = TaskbarArt.Items(model.Summary, LabelLook.Default with { Show = LabelShow.Session, Names = LabelNames.Short });
@@ -114,6 +117,9 @@ public static partial class SelfTest
         Check("the label shows what Settings asks for", sessionOnly is [{ Caption: "5h", Value: "42%" }] && unnamed.Count == 2 && unnamed.All(i => i.Caption == ""),
             string.Join(", ", sessionOnly.Select(i => $"{i.Caption} {i.Value}")));
         Check("rings are the default label style", LabelLook.Current.Style == LabelStyle.Rings);
+        var weekOnlyPlan = model.Summary! with { Main = [.. model.Summary!.Main.Where(m => m.Id != "session")] };
+        Check("session only on a plan without a session still shows the week",
+            TaskbarArt.Items(weekOnlyPlan, LabelLook.Default with { Show = LabelShow.Session }) is [{ Caption: "Week" }]);
 
         // Usage colors: the levels move every severity together, presets reach the taskbar and the
         // window's brushes, pale colors darken on light surfaces, and custom colors are saved.
@@ -205,6 +211,15 @@ public static partial class SelfTest
         await Task.Delay(300);
         Check("Settings has the label look choices", new[] { "LabelStyleBox", "LabelShowBox", "LabelNamesBox", "LabelSizeBox" }
             .All(n => Find<ComboBox>(window.RootElement).Any(b => b.Name == n && b.SelectedIndex >= 0)));
+        var styleBox = Find<ComboBox>(window.RootElement).First(b => b.Name == "LabelStyleBox");
+        var preview = Find<Image>(window.RootElement).First(i => i.Name == "PreviewFlatImage");
+        var ringsWidth = preview.Width;
+        styleBox.SelectedIndex = 2;  // Compact
+        await Task.Delay(300);
+        Check("picking a label style saves it and redraws the preview", Prefs.Current.LabelStyle == "compact" && preview.Width != ringsWidth,
+            $"{Prefs.Current.LabelStyle}, preview {ringsWidth} -> {preview.Width}");
+        styleBox.SelectedIndex = 0;
+        await Task.Delay(200);
         Check("Settings has the taskbar switches", Find<TextBlock>(window.RootElement).Any(t => t.Text == "Usage on the taskbar")
             && Find<TextBlock>(window.RootElement).Any(t => t.Text == "Week in its own tray icon"));
         Check("Settings shows the Claude Code folder",Find<TextBlock>(window.RootElement).Any(t => t.Text.Contains(".claude", StringComparison.OrdinalIgnoreCase) || t.Text.Contains("CLAUDE_CONFIG_DIR", StringComparison.Ordinal)));
