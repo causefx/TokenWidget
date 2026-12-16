@@ -18,6 +18,17 @@ public static partial class Program
         // One key per database: a test copy (APP_STORE in %TEMP%) runs next to the real app.
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(AppPaths.Store.ToLowerInvariant())))[..12];
         var main = AppInstance.FindOrRegisterForKey("main-" + hash);
+        if (!main.IsCurrent && Widgets.WidgetServer.StartedByWidgetsBoard)
+        {
+            // COM only hands the board a provider from the copy it started itself: the running copy
+            // hands over (quits) and this one serves the board, the tray, and the window from now on.
+            var previous = main.ProcessId;
+            AgentLog.Line($"HANDOVER the Widgets board started a COM server; asking {previous} to quit");
+            Redirect(main);
+            try { using var p = System.Diagnostics.Process.GetProcessById((int)previous); p.WaitForExit(10_000); }
+            catch (ArgumentException) { } // already gone
+            main = AppInstance.FindOrRegisterForKey("main-" + hash);
+        }
         if (!main.IsCurrent)
         {
             Redirect(main);

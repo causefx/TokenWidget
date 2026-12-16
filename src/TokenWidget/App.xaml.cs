@@ -177,8 +177,16 @@ public partial class App : Application
     public static void OnActivatedAgain(AppActivationArguments e)
     {
         var commandLine = e.Data is Windows.ApplicationModel.Activation.ILaunchActivatedEventArgs launch ? launch.Arguments : "";
-        // The board starting a second copy for its COM server, or the Run key: stay in the tray.
-        if (commandLine.Contains("-RegisterProcessAsComServer", StringComparison.OrdinalIgnoreCase) || commandLine.Contains("--login")) return;
+        // The board started a copy for its COM server: COM only talks to that copy, so this one quits
+        // and the new copy takes over (Program.Main waits for this exit).
+        if (commandLine.Contains("-RegisterProcessAsComServer", StringComparison.OrdinalIgnoreCase))
+        {
+            AgentLog.Line("HANDOVER quitting so the Widgets board's copy can serve the widget");
+            MainWindow?.DispatcherQueue.TryEnqueue(Quit);
+            return;
+        }
+        // The Run key: stay in the tray.
+        if (commandLine.Contains("--login")) return;
         MainWindow?.DispatcherQueue.TryEnqueue(ShowWindow);
     }
 }

@@ -69,6 +69,7 @@ public static partial class WidgetServer
             try
             {
                 var hr = Marshal.QueryInterface(unknown, in iid, out result);
+                AgentLog.Line($"WIDGET provider requested ({iid}): 0x{hr:X8}");
                 return hr == 0 ? 0 : E_NOINTERFACE;
             }
             finally { Marshal.Release(unknown); }

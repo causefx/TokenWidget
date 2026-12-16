@@ -87,6 +87,12 @@ function Save-Preview([string]$Path) {
 Save-Preview "$pkg\ProviderAssets\Screenshot.png"
 $icon.Dispose()
 
+# A sparse package's paths may resolve against the package folder or against the exe's folder
+# (the external location), depending on who reads them. Put the images in both. build.ps1 keeps them.
+Copy-Item "$pkg\ProviderAssets" $install -Recurse -Force
+Copy-Item "$pkg\Public" $install -Recurse -Force
+Copy-Item "$pkg\Assets\*.png" (Join-Path $install 'Assets') -Force
+
 # A running copy has no identity yet: close it, register, and start it again.
 Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 300
