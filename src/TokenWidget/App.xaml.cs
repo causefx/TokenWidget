@@ -164,7 +164,7 @@ public partial class App : Application
     {
         if (_tray is null) return;
         var palette = TaskbarPalette.Current();
-        var items = TaskbarArt.Items(Model.Summary);
+        var look = LabelLook.Current;
         var size = TrayIcon.IconSize;
         nint Glyph(UsageMetric? m)
         {
@@ -174,7 +174,7 @@ public partial class App : Application
         }
         _tray.SetIcon(Glyph(Model.Summary?.Session));
         _weekTray?.SetIcon(Glyph(Model.Summary?.Weekly));
-        _label?.Show(new TaskbarLabel.Content(items, palette));
+        _label?.Show(new TaskbarLabel.Content(TaskbarArt.Items(Model.Summary, look), palette, look));
     }
 
     /// "Claude · Session 42% · Week 18%" and, on a second line, when the session resets.

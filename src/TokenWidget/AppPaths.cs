@@ -52,6 +52,16 @@ public sealed class Prefs
     /// Where bars turn the warning color, then the critical one (percent).
     public int WarningPercent { get; set; } = 60;
     public int CriticalPercent { get; set; } = 85;
+    /// The taskbar label's look (UI/TaskbarArt.LabelLook): rings, minimal, compact, capsule, or classic.
+    public string LabelStyle { get; set; } = "rings";
+    /// small, medium, large.
+    public string LabelSize { get; set; } = "medium";
+    /// both, session, week.
+    public string LabelShow { get; set; } = "both";
+    /// full ("Session"), short ("5h"), none.
+    public string LabelNames { get; set; } = "full";
+    /// A soft rounded background behind the label.
+    public bool LabelPlate { get; set; }
 
     private static Prefs? _current;
     public static Prefs Current => _current ??= Load();

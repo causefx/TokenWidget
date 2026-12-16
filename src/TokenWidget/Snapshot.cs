@@ -40,21 +40,28 @@ public static class Snapshot
                 window.DrawGridOverlay();
                 await Task.Delay(100);
                 await CaptureAsync(window, Path.Combine(dir, $"{page}-{mode}.png"));
-                // Settings runs past the window: the usage colors again, opened and scrolled into view.
-                if (page == "settings" && SelfTest.Find<CommunityToolkit.WinUI.Controls.SettingsExpander>(window.RootElement)
-                        .FirstOrDefault(x => x.Name == "ColorsExpander") is { } colors)
+                // Settings runs past the window: its expanders again, opened and scrolled into view.
+                if (page != "settings") continue;
+                foreach (var (name, file) in new[] { ("LabelExpander", "settings-label"), ("ColorsExpander", "settings-colors") })
                 {
-                    colors.IsExpanded = true;
+                    var expander = SelfTest.Find<CommunityToolkit.WinUI.Controls.SettingsExpander>(window.RootElement).FirstOrDefault(x => x.Name == name);
+                    if (expander is null) continue;
+                    expander.IsExpanded = true;
                     await Task.Delay(400);
-                    colors.StartBringIntoView(new Microsoft.UI.Xaml.BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0 });
+                    expander.StartBringIntoView(new Microsoft.UI.Xaml.BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0 });
                     await Task.Delay(400);
-                    await CaptureAsync(window, Path.Combine(dir, $"settings-colors-{mode}.png"));
+                    await CaptureAsync(window, Path.Combine(dir, $"{file}-{mode}.png"));
+                    expander.IsExpanded = false;
                 }
             }
         }
         if (only is null || only.Contains("taskbar"))
         {
-            foreach (var dark in new[] { false, true }) WriteTaskbarSheet(model, dark, Path.Combine(dir, $"taskbar-{(dark ? "dark" : "light")}.png"));
+            foreach (var dark in new[] { false, true })
+            {
+                WriteTaskbarSheet(model, dark, Path.Combine(dir, $"taskbar-{(dark ? "dark" : "light")}.png"));
+                WriteStyleSheet(model, dark, Path.Combine(dir, $"taskbar-styles-{(dark ? "dark" : "light")}.png"));
+            }
         }
         AgentLog.Line($"SNAPSHOT done {dir}");
         AgentLog.Exit(0);
@@ -111,6 +118,53 @@ public static class Snapshot
             using var label = TaskbarArt.Label(items, palette, vertical: true, scale, thickness, hover: scale > 1);
             Blit(sheet, label, x + (int)(thickness - label.Width) / 2, 148 + 340 - 16 - label.Height);
             x += (int)thickness + 32;
+        }
+        File.WriteAllBytes(path, Widgets.BarImage.Png(sheet.ToRgba(), sheet.Width, sheet.Height));
+        AgentLog.Line($"SNAPSHOT {path}");
+    }
+
+    /// Every label style, one row each: on a bottom taskbar at 100 % and 150 %, then on a side
+    /// one at 100 % and 150 %. Then the options on Rings: short names, no names, background,
+    /// large text, session only, small text.
+    private static void WriteStyleSheet(AppModel model, bool dark, string path)
+    {
+        var palette = UsageColors.IsWindows ? new TaskbarPalette(dark, dark ? 0xFF99C9FFu : 0xFF005FB8u) : TaskbarPalette.For(dark, UsageColors.Current);
+        var bar = dark ? 0xFF1C1C1Cu : 0xFFEEEEEEu;
+        var looks = Enum.GetValues<LabelStyle>().Select(s => LabelLook.Default with { Style = s }).Concat(
+        [
+            LabelLook.Default with { Names = LabelNames.Short },
+            LabelLook.Default with { Names = LabelNames.None },
+            LabelLook.Default with { Plate = true },
+            LabelLook.Default with { TextScale = 1.15f },
+            LabelLook.Default with { Show = LabelShow.Session, Style = LabelStyle.Compact },
+            LabelLook.Default with { TextScale = 0.9f, Style = LabelStyle.Minimal, Plate = true },
+        ]).ToList();
+        const int rowHeight = 190;
+        using var sheet = new PixelCanvas(760, looks.Count * rowHeight + 16);
+        sheet.Clear(dark ? 0xFF2B2B2Bu : 0xFFF9F9F9u);
+        var y = 16;
+        foreach (var look in looks)
+        {
+            var items = TaskbarArt.Items(model.Summary, look);
+            var x = 16;
+            foreach (var scale in new[] { 1f, 1.5f })
+            {
+                var thickness = 48 * scale;
+                sheet.FillRoundRect(x, y, 240, thickness, 0, bar);
+                using var label = TaskbarArt.Label(items, palette, vertical: false, scale, thickness, hover: false, look);
+                Blit(sheet, label, x + 240 - 8 - label.Width, y + (int)(thickness - label.Height) / 2);
+                x += 256;
+            }
+            x = 540;
+            foreach (var scale in new[] { 1f, 1.5f })
+            {
+                var thickness = 48 * scale;
+                sheet.FillRoundRect(x, y, thickness, rowHeight - 16, 0, bar);
+                using var label = TaskbarArt.Label(items, palette, vertical: true, scale, thickness, hover: false, look);
+                Blit(sheet, label, x + (int)(thickness - label.Width) / 2, y + rowHeight - 16 - 8 - label.Height);
+                x += (int)thickness + 24;
+            }
+            y += rowHeight;
         }
         File.WriteAllBytes(path, Widgets.BarImage.Png(sheet.ToRgba(), sheet.Width, sheet.Height));
         AgentLog.Line($"SNAPSHOT {path}");

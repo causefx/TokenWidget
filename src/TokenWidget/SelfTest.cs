@@ -96,6 +96,25 @@ public static partial class SelfTest
             Check("the label stacks inside a vertical taskbar", side.Width <= 48 && side.Height > flat.Height, $"{side.Width}x{side.Height}");
         }
 
+        // Every label style, at every text size, fits the taskbar at 100 % and 150 %.
+        var misfits = new List<string>();
+        foreach (var style in Enum.GetValues<LabelStyle>())
+            foreach (var size in new[] { 0.9f, 1f, 1.15f })
+                foreach (var scale in new[] { 1f, 1.5f })
+                {
+                    var look = new LabelLook(style, size, LabelShow.Both, LabelNames.Full, Plate: style == LabelStyle.Minimal);
+                    var styled = TaskbarArt.Items(model.Summary, look);
+                    using var flatLabel = TaskbarArt.Label(styled, palette, vertical: false, scale, 48 * scale, hover: false, look);
+                    using var sideLabel = TaskbarArt.Label(styled, palette, vertical: true, scale, 48 * scale, hover: false, look);
+                    if (flatLabel.Height > 44 * scale || sideLabel.Width > 48 * scale) misfits.Add($"{style} {size} @{scale}: {flatLabel.Width}x{flatLabel.Height}, {sideLabel.Width}x{sideLabel.Height}");
+                }
+        Check("every label style fits the taskbar", misfits.Count == 0, string.Join("; ", misfits));
+        var sessionOnly = TaskbarArt.Items(model.Summary, LabelLook.Default with { Show = LabelShow.Session, Names = LabelNames.Short });
+        var unnamed = TaskbarArt.Items(model.Summary, LabelLook.Default with { Names = LabelNames.None });
+        Check("the label shows what Settings asks for", sessionOnly is [{ Caption: "5h", Value: "42%" }] && unnamed.Count == 2 && unnamed.All(i => i.Caption == ""),
+            string.Join(", ", sessionOnly.Select(i => $"{i.Caption} {i.Value}")));
+        Check("rings are the default label style", LabelLook.Current.Style == LabelStyle.Rings);
+
         // Usage colors: the levels move every severity together, presets reach the taskbar and the
         // window's brushes, pale colors darken on light surfaces, and custom colors are saved.
         Prefs.Current.WarningPercent = 40;
@@ -182,6 +201,10 @@ public static partial class SelfTest
         warningBox.Value = 60;
         criticalBox.Value = 85;
         Check("the colors and levels go back to Windows, 60 and 85", Prefs.Current.UsageColors == UsageColors.WindowsId && UsageColors.Thresholds == UsageThresholds.Default);
+        Find<CommunityToolkit.WinUI.Controls.SettingsExpander>(window.RootElement).First(x => x.Name == "LabelExpander").IsExpanded = true;
+        await Task.Delay(300);
+        Check("Settings has the label look choices", new[] { "LabelStyleBox", "LabelShowBox", "LabelNamesBox", "LabelSizeBox" }
+            .All(n => Find<ComboBox>(window.RootElement).Any(b => b.Name == n && b.SelectedIndex >= 0)));
         Check("Settings has the taskbar switches", Find<TextBlock>(window.RootElement).Any(t => t.Text == "Usage on the taskbar")
             && Find<TextBlock>(window.RootElement).Any(t => t.Text == "Week in its own tray icon"));
         Check("Settings shows the Claude Code folder",Find<TextBlock>(window.RootElement).Any(t => t.Text.Contains(".claude", StringComparison.OrdinalIgnoreCase) || t.Text.Contains("CLAUDE_CONFIG_DIR", StringComparison.Ordinal)));

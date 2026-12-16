@@ -12,7 +12,7 @@ namespace TokenWidget.UI;
 /// taskbar is out of sight. It checks where the taskbar and the tray are once a second.
 internal sealed unsafe partial class TaskbarLabel : IDisposable
 {
-    public sealed record Content(IReadOnlyList<TaskbarItem> Items, TaskbarPalette Palette);
+    public sealed record Content(IReadOnlyList<TaskbarItem> Items, TaskbarPalette Palette, LabelLook Look);
 
     private static TaskbarLabel? _live;           // one label per process; the window procedure finds it here
     private readonly Thread _thread;
@@ -160,7 +160,7 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
         if (_art is null || force || !Equals(_last.Key, key))
         {
             _art?.Dispose();
-            _art = TaskbarArt.Label(content.Items, content.Palette, vertical, scale, thickness, _hover);
+            _art = TaskbarArt.Label(content.Items, content.Palette, vertical, scale, thickness, _hover, content.Look);
         }
         var gap = (int)MathF.Round(8 * scale);
         int w = _art.Width, h = _art.Height;
