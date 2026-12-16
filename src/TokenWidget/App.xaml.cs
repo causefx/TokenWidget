@@ -184,7 +184,9 @@ public partial class App : Application
         }
         _tray.SetIcon(Glyph(Model.Summary?.Session));
         _weekTray?.SetIcon(Glyph(Model.Summary?.Weekly));
-        _label?.Show(new TaskbarLabel.Content(TaskbarArt.Items(Model.Summary, look), palette, look, _labelMood = look.Mascot ? MoodOf(Model) : null));
+        // Kept even with the label off, so a clock tick only redraws when Clawd's mood really changes.
+        _labelMood = _label is not null && look.Mascot ? MoodOf(Model) : null;
+        _label?.Show(new TaskbarLabel.Content(TaskbarArt.Items(Model.Summary, look), palette, look, _labelMood));
     }
 
     /// Clawd's mood from what the app knows now: whether it can tell the usage at all, the fullest

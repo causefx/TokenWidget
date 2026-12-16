@@ -56,12 +56,11 @@ public class MascotTests
     }
 
     [Fact]
-    public void WorkingNeverRests()
+    public void EveryMoodRestsBetweenLoopsAndCalmTheLongest()
     {
-        var p = Player();
-        p.Set(MascotMood.Working);
-        for (var i = 0; i < 20; i++) Assert.Equal(TimeSpan.FromSeconds(0.1), p.Advance());
-        Assert.True(p.Playing);
+        var rests = Enum.GetValues<MascotMood>().ToDictionary(m => m, MascotRules.Rest);
+        Assert.All(rests.Values, r => Assert.True(r > TimeSpan.Zero));
+        Assert.Equal(MascotMood.Calm, rests.MaxBy(r => r.Value).Key);
     }
 
     [Fact]

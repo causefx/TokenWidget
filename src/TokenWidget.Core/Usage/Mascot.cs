@@ -21,11 +21,12 @@ public static class MascotRules
     /// Claude Code counts as working this long after its last answer.
     public static readonly TimeSpan WorkingFor = TimeSpan.FromMinutes(5);
 
-    /// How long Clawd holds still between two loops. Working never rests; calm mostly does.
+    /// How long Clawd holds still between two loops: short while there is something going on, long
+    /// when calm, so a day of work with Claude Code doesn't keep the corner of the screen moving.
     public static TimeSpan Rest(MascotMood mood) => mood switch
     {
-        MascotMood.Working => TimeSpan.Zero,
         MascotMood.Panic => TimeSpan.FromSeconds(2),
+        MascotMood.Working => TimeSpan.FromSeconds(3),
         MascotMood.Sleeping => TimeSpan.FromSeconds(4),
         MascotMood.Sweating or MascotMood.Confused => TimeSpan.FromSeconds(8),
         _ => TimeSpan.FromSeconds(15),
