@@ -12,6 +12,10 @@ public enum TurnPhase { Thinking, RunningTool, Done }
 
 public readonly record struct TurnPoint(TurnPhase Phase, DateTimeOffset At);
 
+/// A session's logs (subagents too): when a file was last written (any line), and the time of the
+/// newest line that tells the turn.
+public readonly record struct SessionActivity(DateTimeOffset LastWrite, DateTimeOffset LastTurn);
+
 /// Reads where a conversation stands from the end of its session log. Only the line types, stop
 /// reasons and a few markers Claude Code writes are looked at: no text is kept.
 public static class SessionLog
@@ -99,9 +103,11 @@ public static class SessionLog
 /// asking for approval? Reads only the end of the logs written lately, and only when they changed,
 /// so a check takes a millisecond or two. Not thread safe: one caller at a time.
 ///
-/// The logs can't tell a permission prompt from a long tool run: Claude Code writes nothing until the
-/// tool's result. The approval hook (ApprovalHook) drops "<session id>.asking" in a folder the moment
-/// a prompt opens; it counts while nothing newer was written to that session's logs.
+/// The logs can't tell a permission prompt from a long tool run: Claude Code writes no turn line until
+/// the tool's result. The approval hook (ApprovalHook) drops "<session id>.asking" in a folder the
+/// moment a prompt opens; it counts until a turn line newer than it lands in that session's logs
+/// (its subagents' too). Bookkeeping lines (titles, last-prompt) keep coming while a prompt is open,
+/// so the time that counts is the line's own timestamp, never the file's.
 public sealed class SessionWatch(string projectsFolder, string? askFolder)
 {
     /// After a turn ends, Clawd says it is your turn this long.
@@ -113,6 +119,7 @@ public sealed class SessionWatch(string projectsFolder, string? askFolder)
 
     private static readonly TimeSpan Recent = AskFor > QuietFor ? AskFor : QuietFor;
     private readonly Dictionary<string, (long Length, long Modified, TurnPoint? Point)> _seen = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _live = new(StringComparer.OrdinalIgnoreCase);
 
     public ClaudeCodeState Check(DateTimeOffset now)
     {
@@ -120,7 +127,7 @@ public sealed class SessionWatch(string projectsFolder, string? askFolder)
         var asks = Asks(now);
         var state = ClaudeCodeState.Idle;
         var since = (now - Recent).UtcDateTime;
-        var live = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        _live.Clear();
         try
         {
             foreach (var folder in Directory.EnumerateDirectories(projectsFolder))
@@ -134,36 +141,32 @@ public sealed class SessionWatch(string projectsFolder, string? askFolder)
                         if (info.LastWriteTimeUtc < since) continue;
                     }
                     catch (IOException) { continue; }
-                    live.Add(path);
+                    _live.Add(path);
                     var session = Path.GetFileNameWithoutExtension(path);
                     var point = PointOf(path, info);
                     if (point is null) continue;
-                    var one = StateOf(point.Value, now, () => LastWrite(path, info), asks.TryGetValue(session, out var asked) ? asked : null);
+                    var asked = asks.TryGetValue(session, out var at) ? at : (DateTimeOffset?)null;
+                    var one = StateOf(point.Value, now, () => Activity(path, info, point.Value, asked), asked);
                     if (one > state) state = one;
                 }
             }
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
-        foreach (var gone in _seen.Keys.Where(k => !live.Contains(k)).ToList()) _seen.Remove(gone);
+        foreach (var gone in _seen.Keys.Where(k => !_live.Contains(k)).ToList()) _seen.Remove(gone);
         return state;
     }
 
-    /// One session's state: its last turn point, when its logs (subagents too) were last written, and
-    /// when the approval hook last saw a prompt open in it.
-    public static ClaudeCodeState StateOf(TurnPoint point, DateTimeOffset now, Func<DateTimeOffset> lastWrite, DateTimeOffset? asked)
+    /// One session's state: its last turn point, its logs' activity (subagents too), and when the
+    /// approval hook last saw a prompt open in it.
+    public static ClaudeCodeState StateOf(TurnPoint point, DateTimeOffset now, Func<SessionActivity> activity, DateTimeOffset? asked)
     {
-        switch (point.Phase)
-        {
-            case TurnPhase.Done:
-                return now - point.At <= YourTurnFor ? ClaudeCodeState.YourTurn : ClaudeCodeState.Idle;
-            case TurnPhase.RunningTool:
-                var written = lastWrite();
-                if (asked is { } at && at >= written && now - at <= AskFor) return ClaudeCodeState.NeedsApproval;
-                return now - written <= QuietFor ? ClaudeCodeState.Working : ClaudeCodeState.Idle;
-            default:
-                return now - lastWrite() <= QuietFor ? ClaudeCodeState.Working : ClaudeCodeState.Idle;
-        }
+        if (point.Phase == TurnPhase.Done)
+            return now - point.At <= YourTurnFor ? ClaudeCodeState.YourTurn : ClaudeCodeState.Idle;
+        var seen = activity();
+        if (point.Phase == TurnPhase.RunningTool && asked is { } at && at >= seen.LastTurn && now - at <= AskFor)
+            return ClaudeCodeState.NeedsApproval;
+        return now - seen.LastWrite <= QuietFor ? ClaudeCodeState.Working : ClaudeCodeState.Idle;
     }
 
     private TurnPoint? PointOf(string path, FileInfo info)
@@ -192,20 +195,28 @@ public sealed class SessionWatch(string projectsFolder, string? askFolder)
         return point;
     }
 
-    /// The session's log or its subagents' logs (in "<session>\subagents"), whichever was written last.
-    private static DateTimeOffset LastWrite(string path, FileInfo info)
+    /// When the session's logs (its own and its subagents', in "<session>\subagents") were last written,
+    /// and the time of their newest turn line. Subagent logs are only read when written after the prompt.
+    private SessionActivity Activity(string path, FileInfo info, TurnPoint point, DateTimeOffset? asked)
     {
-        var last = info.LastWriteTimeUtc;
+        var write = new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero);
+        var turn = point.At;
         var sub = Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path), "subagents");
         try
         {
             if (Directory.Exists(sub))
                 foreach (var file in new DirectoryInfo(sub).EnumerateFiles("*.jsonl"))
-                    if (file.LastWriteTimeUtc > last) last = file.LastWriteTimeUtc;
+                {
+                    var written = new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero);
+                    if (written > write) write = written;
+                    if (asked is not { } at || written < at) continue;
+                    _live.Add(file.FullName);
+                    if (PointOf(file.FullName, file) is { } inner && inner.At > turn) turn = inner.At;
+                }
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
-        return new DateTimeOffset(last, TimeSpan.Zero);
+        return new SessionActivity(write, turn);
     }
 
     /// Prompts the approval hook saw lately, by session id. Markers older than a day are deleted.

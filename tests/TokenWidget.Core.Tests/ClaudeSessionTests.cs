@@ -51,18 +51,20 @@ public class ClaudeSessionTests
     [Fact]
     public void StatesComeFromThePhaseTheWritesAndTheHook()
     {
-        var writes = (DateTimeOffset at) => () => at;
+        Func<SessionActivity> Seen(DateTimeOffset write, DateTimeOffset turn) => () => new SessionActivity(write, turn);
         // Done: your turn for a while, then idle.
-        Assert.Equal(ClaudeCodeState.YourTurn, SessionWatch.StateOf(new(TurnPhase.Done, T), T.AddMinutes(9), writes(T), null));
-        Assert.Equal(ClaudeCodeState.Idle, SessionWatch.StateOf(new(TurnPhase.Done, T), T.AddMinutes(11), writes(T), null));
-        // A tool runs: working, unless the hook saw a prompt open after the last write.
-        Assert.Equal(ClaudeCodeState.Working, SessionWatch.StateOf(new(TurnPhase.RunningTool, T), T.AddMinutes(2), writes(T), null));
-        Assert.Equal(ClaudeCodeState.NeedsApproval, SessionWatch.StateOf(new(TurnPhase.RunningTool, T), T.AddMinutes(2), writes(T), T.AddSeconds(1)));
-        // Approved: the tool's result (or a subagent's log) is written after the prompt.
-        Assert.Equal(ClaudeCodeState.Working, SessionWatch.StateOf(new(TurnPhase.RunningTool, T), T.AddMinutes(2), writes(T.AddSeconds(9)), T.AddSeconds(1)));
+        Assert.Equal(ClaudeCodeState.YourTurn, SessionWatch.StateOf(new(TurnPhase.Done, T), T.AddMinutes(9), Seen(T, T), null));
+        Assert.Equal(ClaudeCodeState.Idle, SessionWatch.StateOf(new(TurnPhase.Done, T), T.AddMinutes(11), Seen(T, T), null));
+        // A tool runs: working, unless the hook saw a prompt open after the last turn line.
+        Assert.Equal(ClaudeCodeState.Working, SessionWatch.StateOf(new(TurnPhase.RunningTool, T), T.AddMinutes(2), Seen(T, T), null));
+        Assert.Equal(ClaudeCodeState.NeedsApproval, SessionWatch.StateOf(new(TurnPhase.RunningTool, T), T.AddMinutes(2), Seen(T, T), T.AddSeconds(1)));
+        // Bookkeeping lines written while the prompt is open don't answer it.
+        Assert.Equal(ClaudeCodeState.NeedsApproval, SessionWatch.StateOf(new(TurnPhase.RunningTool, T), T.AddMinutes(2), Seen(T.AddMinutes(1), T), T.AddSeconds(1)));
+        // Approved: a turn line (the result, or a subagent moving on) is newer than the prompt.
+        Assert.Equal(ClaudeCodeState.Working, SessionWatch.StateOf(new(TurnPhase.RunningTool, T), T.AddMinutes(2), Seen(T.AddSeconds(9), T.AddSeconds(9)), T.AddSeconds(1)));
         // Nothing written for a long time: Claude Code was closed.
-        Assert.Equal(ClaudeCodeState.Idle, SessionWatch.StateOf(new(TurnPhase.Thinking, T), T.AddMinutes(21), writes(T), null));
-        Assert.Equal(ClaudeCodeState.Idle, SessionWatch.StateOf(new(TurnPhase.RunningTool, T), T.AddMinutes(31), writes(T), T.AddSeconds(1)));
+        Assert.Equal(ClaudeCodeState.Idle, SessionWatch.StateOf(new(TurnPhase.Thinking, T), T.AddMinutes(21), Seen(T, T), null));
+        Assert.Equal(ClaudeCodeState.Idle, SessionWatch.StateOf(new(TurnPhase.RunningTool, T), T.AddMinutes(31), Seen(T, T), T.AddSeconds(1)));
     }
 
     [Fact]
@@ -84,17 +86,26 @@ public class ClaudeSessionTests
             Log("b", Prompt("go", now.AddSeconds(-20)), Answer("end_turn", now.AddSeconds(-5)));
             Assert.Equal(ClaudeCodeState.YourTurn, watch.Check(now));
 
-            // The hook's file for session a, newer than its log: a prompt is open there.
+            // The hook's file for session a, newer than its last turn line: a prompt is open there.
             Directory.CreateDirectory(asking);
             var marker = Path.Combine(asking, "a" + ApprovalHook.Extension);
             File.WriteAllText(marker, "");
-            File.SetLastWriteTimeUtc(marker, DateTime.UtcNow.AddSeconds(2));
-            Assert.Equal(ClaudeCodeState.NeedsApproval, watch.Check(now.AddSeconds(3)));
+            File.SetLastWriteTimeUtc(marker, now.UtcDateTime.AddSeconds(-5));
+            Assert.Equal(ClaudeCodeState.NeedsApproval, watch.Check(now));
 
-            // Approved: the result lands in the log, newer than the file.
-            Log("a", Prompt("go", now.AddSeconds(-20)), Answer("tool_use", now.AddSeconds(-10)), ToolResult(now.AddSeconds(4)));
-            File.SetLastWriteTimeUtc(Path.Combine(folder, "a.jsonl"), DateTime.UtcNow.AddSeconds(4));
-            Assert.Equal(ClaudeCodeState.YourTurn, watch.Check(now.AddSeconds(5)));
+            // Claude Code keeps writing bookkeeping while the prompt is open: still asking.
+            Log("a", Prompt("go", now.AddSeconds(-20)), Answer("tool_use", now.AddSeconds(-10)), Bookkeeping);
+            Assert.Equal(ClaudeCodeState.NeedsApproval, watch.Check(now));
+
+            // A subagent asked, was approved and moved on: its log has a newer turn line.
+            var sub = Directory.CreateDirectory(Path.Combine(folder, "a", "subagents")).FullName;
+            File.WriteAllText(Path.Combine(sub, "agent-1.jsonl"), Answer("tool_use", now.AddSeconds(-20)) + "\n" + ToolResult(now.AddSeconds(-2)) + "\n");
+            Assert.Equal(ClaudeCodeState.YourTurn, watch.Check(now));
+            Directory.Delete(Path.Combine(folder, "a"), recursive: true);
+
+            // Approved in the main log: the result lands after the prompt.
+            Log("a", Prompt("go", now.AddSeconds(-20)), Answer("tool_use", now.AddSeconds(-10)), ToolResult(now.AddSeconds(-1)));
+            Assert.Equal(ClaudeCodeState.YourTurn, watch.Check(now));
         }
         finally { Directory.Delete(root, recursive: true); }
     }
