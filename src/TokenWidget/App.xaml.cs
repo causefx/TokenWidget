@@ -31,6 +31,7 @@ public partial class App : Application
 
     private static TrayIcon? _tray, _weekTray;
     private static TaskbarLabel? _label;
+    private static MascotMood? _labelMood;
     private static FileSystemWatcher? _credentialsWatcher;
     private static bool _quitting;
 
@@ -131,6 +132,8 @@ public partial class App : Application
         {
             if (e.PropertyName is nameof(AppModel.State) or nameof(AppModel.Now)) UpdateTray();
             if (e.PropertyName is nameof(AppModel.State)) UpdateTaskbar();
+            // Clawd works while Claude Code answers, and stops a few minutes after.
+            else if (e.PropertyName is nameof(AppModel.Activity) or nameof(AppModel.Now) && _labelMood is { } shown && MoodOf(Model) != shown) UpdateTaskbar();
         };
     }
 
@@ -181,7 +184,22 @@ public partial class App : Application
         }
         _tray.SetIcon(Glyph(Model.Summary?.Session));
         _weekTray?.SetIcon(Glyph(Model.Summary?.Weekly));
-        _label?.Show(new TaskbarLabel.Content(TaskbarArt.Items(Model.Summary, look), palette, look));
+        _label?.Show(new TaskbarLabel.Content(TaskbarArt.Items(Model.Summary, look), palette, look, _labelMood = look.Mascot ? MoodOf(Model) : null));
+    }
+
+    /// Clawd's mood from what the app knows now: whether it can tell the usage at all, the fullest
+    /// limit, the worst severity with the levels in Settings, and Claude Code answering lately.
+    public static MascotMood MoodOf(AppModel model)
+    {
+        var state = model.State;
+        var summary = model.Summary;
+        var lost = state.Error is UsageErrorKind.NoCredentials or UsageErrorKind.TokenExpired
+            || state.Error is not null and not UsageErrorKind.RateLimited && (summary is null || state.IsStale(model.Now, model.Poller.Interval));
+        var main = summary?.Main ?? [];
+        var worst = main.Select(UsageColors.Of).DefaultIfEmpty(Severity.Normal).Max();
+        var fullest = main.Select(m => m.Fill).DefaultIfEmpty(0).Max();
+        var working = model.Activity?.Active.Any(a => model.Now - a.LastAnswer <= MascotRules.WorkingFor) == true;
+        return MascotRules.Mood(lost, fullest, worst, working);
     }
 
     /// "Claude · Session 42% · Week 18%" and, on a second line, when the session resets.

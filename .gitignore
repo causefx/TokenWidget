@@ -3,3 +3,8 @@ obj/
 artifacts/
 .vs/
 *.user
+
+# Mascot work files: contact sheets and previews made from art/mascot/video
+art/mascot/frames/
+art/mascot/out/
+art/mascot/__pycache__/

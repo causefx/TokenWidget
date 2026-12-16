@@ -62,6 +62,8 @@ public sealed class Prefs
     public string LabelNames { get; set; } = "full";
     /// A soft rounded background behind the label.
     public bool LabelPlate { get; set; }
+    /// Clawd, Claude Code's mascot, on the taskbar label, in a mood that follows the usage.
+    public bool LabelMascot { get; set; }
 
     private static Prefs? _current;
     public static Prefs Current => _current ??= Load();

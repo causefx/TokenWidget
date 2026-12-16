@@ -62,6 +62,9 @@
                             <toolkit:SettingsCard Description="A soft rounded background, so the label stands apart from the taskbar." Header="Background">
                                 <ToggleSwitch x:Name="LabelPlateSwitch" Toggled="OnLabelLookToggled" />
                             </toolkit:SettingsCard>
+                            <toolkit:SettingsCard Description="Claude Code's mascot before the numbers. It works while Claude Code answers, sweats and panics near your limits, and sleeps until a limit resets." Header="Clawd">
+                                <ToggleSwitch x:Name="LabelMascotSwitch" Toggled="OnLabelLookToggled" />
+                            </toolkit:SettingsCard>
                         </toolkit:SettingsExpander.Items>
                     </toolkit:SettingsExpander>
                     <toolkit:SettingsCard Description="The TokenWidget tray icon shows the session. This adds a second icon for the week." Header="Week in its own tray icon">

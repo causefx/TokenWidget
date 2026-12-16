@@ -22,6 +22,7 @@ public sealed partial class TaskbarSettingsPage : Page
         Fill(LabelNamesBox, LabelNameChoices, Prefs.Current.LabelNames);
         Fill(LabelSizeBox, LabelSizes, Prefs.Current.LabelSize);
         LabelPlateSwitch.IsOn = Prefs.Current.LabelPlate;
+        LabelMascotSwitch.IsOn = Prefs.Current.LabelMascot;
         Loaded += (_, _) => DrawLabelPreview();
         ActualThemeChanged += (_, _) => DrawLabelPreview();
         App.Model.PropertyChanged += OnModelForPreview;
@@ -68,6 +69,7 @@ public sealed partial class TaskbarSettingsPage : Page
         prefs.LabelNames = Chosen(LabelNamesBox, prefs.LabelNames);
         prefs.LabelSize = Chosen(LabelSizeBox, prefs.LabelSize);
         prefs.LabelPlate = LabelPlateSwitch.IsOn;
+        prefs.LabelMascot = LabelMascotSwitch.IsOn;
         if (!AppPaths.IsOverridden) prefs.Save();
         App.UpdateTaskbar();
         DrawLabelPreview();
@@ -91,8 +93,11 @@ public sealed partial class TaskbarSettingsPage : Page
         var taskbar = new SolidColorBrush(UsageColors.ToColor(palette.Dark ? UsageColors.TaskbarDark : UsageColors.TaskbarLight));
         PreviewFlat.Background = taskbar;
         PreviewSide.Background = taskbar;
-        using (var flat = TaskbarArt.Label(items, palette, vertical: false, scale, 48 * scale, hover: false, look)) Show(PreviewFlatImage, flat, scale);
-        using (var side = TaskbarArt.Label(items, palette, vertical: true, scale, 48 * scale, hover: false, look)) Show(PreviewSideImage, side, scale);
+        // Clawd holds the pose of his mood right now.
+        var mood = App.MoodOf(App.Model);
+        var pose = new MascotPose(mood, MascotArt.Clip(mood).Still);
+        using (var flat = TaskbarArt.Label(items, palette, vertical: false, scale, 48 * scale, hover: false, look, pose)) Show(PreviewFlatImage, flat, scale);
+        using (var side = TaskbarArt.Label(items, palette, vertical: true, scale, 48 * scale, hover: false, look, pose)) Show(PreviewSideImage, side, scale);
     }
 
     private static void Show(Image image, PixelCanvas art, float scale)

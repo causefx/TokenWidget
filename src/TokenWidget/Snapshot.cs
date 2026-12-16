@@ -80,6 +80,7 @@ public static class Snapshot
             {
                 WriteTaskbarSheet(model, dark, Path.Combine(dir, $"taskbar-{(dark ? "dark" : "light")}.png"));
                 WriteStyleSheet(model, dark, Path.Combine(dir, $"taskbar-styles-{(dark ? "dark" : "light")}.png"));
+                WriteMascotSheet(model, dark, Path.Combine(dir, $"taskbar-mascot-{(dark ? "dark" : "light")}.png"));
             }
         }
         AgentLog.Line($"SNAPSHOT done {dir}");
@@ -157,6 +158,8 @@ public static class Snapshot
             LabelLook.Default with { TextScale = 1.15f },
             LabelLook.Default with { Show = LabelShow.Session, Style = LabelStyle.Compact },
             LabelLook.Default with { TextScale = 0.9f, Style = LabelStyle.Minimal, Plate = true },
+            LabelLook.Default with { Mascot = true },
+            LabelLook.Default with { Mascot = true, Style = LabelStyle.Compact, Plate = true },
         ]).ToList();
         const int rowHeight = 190;
         using var sheet = new PixelCanvas(760, looks.Count * rowHeight + 16);
@@ -183,6 +186,47 @@ public static class Snapshot
                 Blit(sheet, label, x + (int)(thickness - label.Width) / 2, y + rowHeight - 16 - 8 - label.Height);
                 x += (int)thickness + 24;
             }
+            y += rowHeight;
+        }
+        File.WriteAllBytes(path, Widgets.BarImage.Png(sheet.ToRgba(), sheet.Width, sheet.Height));
+        AgentLog.Line($"SNAPSHOT {path}");
+    }
+
+    /// Clawd in every mood, on the Rings label: each row a mood, its still frame on a bottom taskbar
+    /// at 100 % and 150 %, then four frames of its loop at 100 %, then on a side taskbar at 100 %.
+    private static void WriteMascotSheet(AppModel model, bool dark, string path)
+    {
+        var palette = UsageColors.IsWindows ? new TaskbarPalette(dark, dark ? 0xFF99C9FFu : 0xFF005FB8u) : TaskbarPalette.For(dark, UsageColors.Current);
+        var bar = dark ? 0xFF1C1C1Cu : 0xFFEEEEEEu;
+        var look = LabelLook.Default with { Mascot = true };
+        var items = TaskbarArt.Items(model.Summary, look);
+        var moods = Enum.GetValues<MascotMood>();
+        const int rowHeight = 150;
+        using var sheet = new PixelCanvas(1180, moods.Length * rowHeight + 16);
+        sheet.Clear(dark ? 0xFF2B2B2Bu : 0xFFF9F9F9u);
+        var y = 16;
+        foreach (var mood in moods)
+        {
+            var clip = MascotArt.Clip(mood);
+            var x = 16;
+            foreach (var scale in new[] { 1f, 1.5f })
+            {
+                var thickness = 48 * scale;
+                sheet.FillRoundRect(x, y, 240, thickness, 0, bar);
+                using var label = TaskbarArt.Label(items, palette, vertical: false, scale, thickness, hover: false, look, new MascotPose(mood, clip.Still));
+                Blit(sheet, label, x + 240 - 8 - label.Width, y + (int)(thickness - label.Height) / 2);
+                x += 256;
+            }
+            foreach (var frame in Enumerable.Range(0, 4).Select(i => i * clip.Frames / 4))
+            {
+                sheet.FillRoundRect(x, y, 112, 48, 0, bar);
+                using var label = TaskbarArt.Label([], palette, vertical: false, 1, 48, hover: false, look, new MascotPose(mood, frame));
+                Blit(sheet, label, x + (112 - label.Width) / 2, y + (48 - label.Height) / 2);
+                x += 120;
+            }
+            sheet.FillRoundRect(x, y, 48, rowHeight - 16, 0, bar);
+            using (var side = TaskbarArt.Label(items, palette, vertical: true, 1, 48, hover: false, look, new MascotPose(mood, clip.Still)))
+                Blit(sheet, side, x + (48 - side.Width) / 2, y + rowHeight - 16 - 8 - side.Height);
             y += rowHeight;
         }
         File.WriteAllBytes(path, Widgets.BarImage.Png(sheet.ToRgba(), sheet.Width, sheet.Height));

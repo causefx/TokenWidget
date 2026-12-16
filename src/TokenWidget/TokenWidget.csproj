@@ -25,6 +25,8 @@
   <ItemGroup>
     <Content Include="Assets\AppIcon.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\AppIcon.png" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Clawd's sprite sheets for the taskbar label (UI/MascotArt), made by art/mascot/extract.py. -->
+    <Content Include="Assets\Mascot\*.png;Assets\Mascot\mascot.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

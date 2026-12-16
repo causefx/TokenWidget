@@ -131,6 +131,59 @@ internal sealed unsafe partial class PixelCanvas : IDisposable
 
     public void Flush() => GdipFlush(_graphics, 1);
 
+    /// Premultiplied pixels laid over the canvas with their top left at (left, top), clipped to it.
+    /// Writes memory directly: GDI+ drawing done before must be flushed first, which this does.
+    public void Blend(uint[] source, int width, int height, int left, int top)
+    {
+        GdipFlush(_graphics, 1);
+        Blend(Pixels, Width, Height, source, width, height, left, top);
+    }
+
+    /// The same, into any premultiplied BGRA buffer (the taskbar label's frame).
+    public static void Blend(uint* target, int targetWidth, int targetHeight, uint[] source, int width, int height, int left, int top)
+    {
+        for (var y = Math.Max(0, -top); y < height && top + y < targetHeight; y++)
+        {
+            var row = target + (top + y) * targetWidth;
+            for (var x = Math.Max(0, -left); x < width && left + x < targetWidth; x++)
+            {
+                var s = source[y * width + x];
+                var sa = s >> 24;
+                if (sa == 0) continue;
+                if (sa == 255) { row[left + x] = s; continue; }
+                var d = row[left + x];
+                var inverse = 255 - sa;
+                uint Channel(int shift) => Math.Min(255, ((s >> shift) & 0xFF) + (((d >> shift) & 0xFF) * inverse + 127) / 255);
+                row[left + x] = (Channel(24) << 24) | (Channel(16) << 16) | (Channel(8) << 8) | Channel(0);
+            }
+        }
+    }
+
+    /// An image file (PNG) decoded by GDI+ into premultiplied BGRA. Any thread: the GDI+ bitmap
+    /// lives only inside this call.
+    public static (int Width, int Height, uint[] Pixels) Decode(string path)
+    {
+        Startup();
+        Check(GdipCreateBitmapFromFile(path, out var bitmap));
+        try
+        {
+            Check(GdipGetImageWidth(bitmap, out var width));
+            Check(GdipGetImageHeight(bitmap, out var height));
+            var rect = new GpRect { Width = (int)width, Height = (int)height };
+            var data = new BitmapData();
+            Check(GdipBitmapLockBits(bitmap, in rect, 1 /* read */, PixelFormat32bppPARGB, ref data));
+            try
+            {
+                var pixels = new uint[width * height];
+                for (var y = 0; y < height; y++)
+                    new ReadOnlySpan<uint>((byte*)data.Scan0 + y * data.Stride, (int)width).CopyTo(pixels.AsSpan(y * (int)width));
+                return ((int)width, (int)height, pixels);
+            }
+            finally { GdipBitmapUnlockBits(bitmap, ref data); }
+        }
+        finally { GdipDisposeImage(bitmap); }
+    }
+
     private static uint Straight(uint p)
     {
         var a = p >> 24;
@@ -212,6 +265,18 @@ internal sealed unsafe partial class PixelCanvas : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct GpRect { public int X, Y, Width, Height; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BitmapData
+    {
+        public uint Width, Height;
+        public int Stride, PixelFormat;
+        public nint Scan0;
+        public nuint Reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct ICONINFO
     {
         public int fIcon;
@@ -255,6 +320,11 @@ internal sealed unsafe partial class PixelCanvas : IDisposable
     [LibraryImport("gdiplus.dll")] private static partial int GdipDeleteStringFormat(nint format);
     [LibraryImport("gdiplus.dll", StringMarshalling = StringMarshalling.Utf16)] private static partial int GdipDrawString(nint graphics, string text, int length, nint font, in RectF layout, nint format, nint brush);
     [LibraryImport("gdiplus.dll", StringMarshalling = StringMarshalling.Utf16)] private static partial int GdipMeasureString(nint graphics, string text, int length, nint font, in RectF layout, nint format, out RectF box, out int codepoints, out int lines);
+    [LibraryImport("gdiplus.dll", StringMarshalling = StringMarshalling.Utf16)] private static partial int GdipCreateBitmapFromFile(string path, out nint bitmap);
+    [LibraryImport("gdiplus.dll")] private static partial int GdipGetImageWidth(nint image, out uint width);
+    [LibraryImport("gdiplus.dll")] private static partial int GdipGetImageHeight(nint image, out uint height);
+    [LibraryImport("gdiplus.dll")] private static partial int GdipBitmapLockBits(nint bitmap, in GpRect rect, uint flags, int format, ref BitmapData data);
+    [LibraryImport("gdiplus.dll")] private static partial int GdipBitmapUnlockBits(nint bitmap, ref BitmapData data);
     [LibraryImport("gdi32.dll")] private static partial nint CreateBitmap(int width, int height, uint planes, uint bitsPerPixel, nint bits);
     [LibraryImport("user32.dll")] private static partial nint CreateIconIndirect(in ICONINFO info);
 }

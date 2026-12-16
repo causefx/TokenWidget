@@ -1,0 +1,46 @@
+# Clawd's animations
+
+Clawd is Claude Code's terminal mascot (`▐▛███▜▌` / `▝▜█████▛▘` / `▘▘ ▝▝`). TokenWidget shows him
+on the taskbar label, in a mood that follows the usage (`MascotRules.Mood` in Core).
+
+## How the art is made
+
+1. `make_reference.py` draws him from the block characters as square pixels (each terminal quadrant
+   is 1 wide by 2 tall), orange `rgb(215,119,87)`, centered on flat chroma green: `reference-green.png`.
+2. Higgsfield animates each mood from that picture: Seedance 2.5, `omni_reference` mode, the reference
+   as both `start_image` and `end_image` (so every loop starts and ends on the same pose), 4 s, 720p,
+   16:9, no audio. 28 credits a clip. The clips are in `video/<mood>.mp4`.
+3. `extract.py` keys out the green, crops every mood to one box (so Clawd keeps his size and place),
+   fills his eyes dark (they are holes, which would turn light on a light taskbar), outlines light
+   props, and writes `src/TokenWidget/Assets/Mascot/<mood>.png` (8 frames a row, 96 px tall,
+   12 fps, 48 frames) and `mascot.json` (frames, and the still frame each mood rests on).
+   `box.json` keeps the crop box: delete it only when every clip is redone.
+4. `review.py` writes `out/review.png`: every mood at 40, 50 and 60 px on both taskbar colors.
+
+```
+python make_reference.py
+python extract.py              # or: python extract.py sweating   (one mood, same box)
+python review.py
+```
+
+Needs ffmpeg on the PATH and Python with Pillow and numpy.
+
+## Prompts
+
+Every prompt starts with "Retro 2D pixel-art sprite animation, flat and hard-edged, of the orange
+blocky pixel creature in the image." and ends with "Locked static camera, no zoom, no camera
+movement. The creature stays centered at the same size. Background stays perfectly flat solid
+chroma green the whole time. Crisp square pixels only, no gradients, no shading, no shadows, no
+glow, no text. Ends in exactly the starting pose for a seamless loop." In between:
+
+| Mood | Shown when | Middle of the prompt |
+|---|---|---|
+| calm | nothing else applies | Calm idle loop: it gently bobs up and down by one pixel, blinks its two eyes once, and its four little legs shuffle in place. |
+| working | Claude Code answered in the last 5 minutes | Busy working loop: its side arms type rapidly up and down as if on a keyboard, its four legs tap quickly, its body bounces with energy, and a few tiny white square pixels pop up above its head like sparks of thought. |
+| sweating | a limit at the warning level | Nervous loop: it shivers quickly side to side by one pixel, its eye pixels shift to look sideways, and one large light blue pixel-art sweat drop, shaped like a teardrop, appears at the top right corner of its head, slides down its side and disappears, then a second drop does the same. |
+| panic | a limit at the critical level | Panic loop: it jumps up and down frantically, shakes side to side, waves its side arms, and a red square-pixel exclamation mark flashes above its head. ("no letters" instead of "no text") |
+| sleeping | a limit used up, until it resets | Sleeping loop: its eyes close into thin flat lines, its body slowly squashes and stretches as it breathes, and small white square-pixel Z shapes float up from its head and fade, then its eyes open again at the end. (no "no text") |
+| confused | the sign-in is missing or expired, or the numbers are lost | Confused loop: it tilts its body left then right, looks around, and a white square-pixel question mark blinks above its head. (no "no text") |
+
+The first sweating take, with "two small light blue square pixel sweat drops fall from the top of
+its head", drew crosses that read as sparkles; the teardrop prompt above replaced it.

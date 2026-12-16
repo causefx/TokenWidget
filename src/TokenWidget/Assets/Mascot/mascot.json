@@ -1,0 +1,32 @@
+{
+  "fps": 12,
+  "width": 84,
+  "height": 96,
+  "columns": 8,
+  "states": {
+    "calm": {
+      "frames": 48,
+      "still": 0
+    },
+    "working": {
+      "frames": 48,
+      "still": 33
+    },
+    "sweating": {
+      "frames": 48,
+      "still": 17
+    },
+    "panic": {
+      "frames": 48,
+      "still": 16
+    },
+    "sleeping": {
+      "frames": 48,
+      "still": 20
+    },
+    "confused": {
+      "frames": 48,
+      "still": 23
+    }
+  }
+}

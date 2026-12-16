@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using TokenWidget.Core.Usage;
 
 namespace TokenWidget.UI;
 
@@ -10,9 +11,14 @@ namespace TokenWidget.UI;
 /// on its own thread that only draws: a busy UI thread here can never make the taskbar wait.
 /// It hides when there is nothing to show, when an app is full screen, and while an auto-hide
 /// taskbar is out of sight. It checks where the taskbar and the tray are once a second.
+///
+/// With Clawd on, his frames play on a second timer: each tick lays the next frame over the label
+/// drawn last and hands it to the window, nothing more. Between loops the timer waits out the rest;
+/// while the label is hidden, or with Windows' animation effects off, it stops.
 internal sealed unsafe partial class TaskbarLabel : IDisposable
 {
-    public sealed record Content(IReadOnlyList<TaskbarItem> Items, TaskbarPalette Palette, LabelLook Look);
+    /// Mood: Clawd's mood, or null without him.
+    public sealed record Content(IReadOnlyList<TaskbarItem> Items, TaskbarPalette Palette, LabelLook Look, MascotMood? Mood = null);
 
     private static TaskbarLabel? _live;           // one label per process; the window procedure finds it here
     private readonly Thread _thread;
@@ -22,6 +28,12 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
     private bool _hover, _shown;
     private (int X, int Y, int W, int H, object? Key) _last;
     private PixelCanvas? _art;
+    private MascotSlot? _slot;
+    private MascotPlayer? _player;
+    private bool _animating;
+    private nint _dibDc, _dibBitmap, _dibOld;
+    private uint* _dibBits;
+    private int _dibWidth, _dibHeight;
 
     /// Left click. Runs on the label's thread: hand it to the UI thread.
     public Action? Open { get; set; }
@@ -74,6 +86,7 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
             DispatchMessageW(&msg);
         }
         _art?.Dispose();
+        FreeDib();
     }
 
     [UnmanagedCallersOnly]
@@ -81,16 +94,19 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
     {
         try
         {
-            if (_live is { } label && label.OnMessage(hwnd, message)) return message == WM_MOUSEACTIVATE ? MA_NOACTIVATE : 0;
+            if (_live is { } label && label.OnMessage(hwnd, message, wParam)) return message == WM_MOUSEACTIVATE ? MA_NOACTIVATE : 0;
         }
         catch (Exception e) { AgentLog.Line($"TASKBAR label failed: {e}"); }
         return DefWindowProcW(hwnd, message, wParam, lParam);
     }
 
-    private bool OnMessage(nint hwnd, uint message)
+    private bool OnMessage(nint hwnd, uint message, nint wParam)
     {
         switch (message)
         {
+            case WM_TIMER when (nuint)wParam == AnimationTimer:
+                Animate(hwnd);
+                return true;
             case WM_TIMER or WM_APP_UPDATE or WM_SETTINGCHANGE or WM_DISPLAYCHANGE:
                 Place(hwnd, force: message != WM_TIMER);
                 return true;
@@ -128,7 +144,7 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
     {
         var content = Volatile.Read(ref _content);
         var taskbar = FindWindowW("Shell_TrayWnd", null);
-        if (content is not { Items.Count: > 0 } || taskbar == 0 || FullScreenAppRunning()) { Hide(hwnd); return; }
+        if (content is null || content.Items.Count == 0 && content.Mood is null || taskbar == 0 || FullScreenAppRunning()) { Hide(hwnd); return; }
 
         // Explorer restarted: a new taskbar window. Own that one instead.
         if (taskbar != _owner)
@@ -160,7 +176,7 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
         if (_art is null || force || !Equals(_last.Key, key))
         {
             _art?.Dispose();
-            _art = TaskbarArt.Label(content.Items, content.Palette, vertical, scale, thickness, _hover, content.Look);
+            _art = TaskbarArt.Label(content.Items, content.Palette, vertical, scale, thickness, _hover, content.Look, out _slot);
         }
         var gap = (int)MathF.Round(8 * scale);
         int w = _art.Width, h = _art.Height;
@@ -175,47 +191,120 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
             if (overlaps) { Hide(hwnd); return; }
         }
 
-        if (!force && _shown && _last.X == x && _last.Y == y && _last.W == w && _last.H == h && Equals(_last.Key, key)) return;
+        var wasShown = _shown;
+        _shown = true;
+        Mascot(hwnd, content.Mood);
+        if (!force && wasShown && _last.X == x && _last.Y == y && _last.W == w && _last.H == h && Equals(_last.Key, key)) return;
         _last = (x, y, w, h, key);
-        Draw(hwnd, _art, x, y);
-        if (!_shown) { ShowWindow(hwnd, SW_SHOWNOACTIVATE); _shown = true; }
+        Present(hwnd);
+        if (!wasShown) ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }
 
     private void Hide(nint hwnd)
     {
         if (!_shown) return;
+        StopAnimation(hwnd);
         ShowWindow(hwnd, SW_HIDE);
         _shown = false;
         _hover = false;
     }
 
-    /// Copies the premultiplied pixels into a DIB and hands them to the layered window.
-    private static void Draw(nint hwnd, PixelCanvas art, int x, int y)
+    /// Follows Clawd's mood: starts his loops, hands a new mood to the player, or stops him. Cheap
+    /// when nothing changed, so Place calls it every time.
+    private void Mascot(nint hwnd, MascotMood? mood)
     {
-        var header = new Win32.BITMAPINFOHEADER
+        if (mood is not { } wanted || _slot is null || !MascotArt.Available)
         {
-            biSize = (uint)sizeof(Win32.BITMAPINFOHEADER), biWidth = art.Width, biHeight = -art.Height, biPlanes = 1, biBitCount = 32,
-        };
+            StopAnimation(hwnd);
+            _player = null;
+            return;
+        }
+        var fresh = _player is null;
+        _player ??= new MascotPlayer(MascotArt.Clip, MascotArt.Fps);
+        var changed = fresh || _player.Target != wanted;
+        _player.Set(wanted);
+        if (!AnimationsOn())
+        {
+            if (changed || _animating) { _player.Freeze(); StopAnimation(hwnd); }
+            return;
+        }
+        if (changed || !_animating) StartAnimation(hwnd, TimeSpan.FromSeconds(1.0 / MascotArt.Fps));
+    }
+
+    private void Animate(nint hwnd)
+    {
+        if (_player is null || !_shown || _art is null) { StopAnimation(hwnd); return; }
+        var wait = _player.Advance();
+        Present(hwnd);
+        StartAnimation(hwnd, wait);
+    }
+
+    private void StartAnimation(nint hwnd, TimeSpan wait)
+    {
+        SetTimer(hwnd, AnimationTimer, (uint)Math.Clamp(wait.TotalMilliseconds, 10, 60_000), 0);
+        _animating = true;
+    }
+
+    private void StopAnimation(nint hwnd)
+    {
+        if (!_animating) return;
+        KillTimer(hwnd, AnimationTimer);
+        _animating = false;
+    }
+
+    /// Windows' "Animation effects" (Settings > Accessibility > Visual effects).
+    private static bool AnimationsOn()
+    {
+        int on = 1;
+        return !SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0) || on != 0;
+    }
+
+    /// The label drawn last with Clawd's current frame over it, handed to the layered window at its place.
+    private void Present(nint hwnd)
+    {
+        if (_art is not { } art) return;
+        EnsureDib(art.Width, art.Height);
+        Buffer.MemoryCopy(art.Pixels, _dibBits, art.Width * art.Height * 4, art.Width * art.Height * 4);
+        if (_player is not null && _slot is { } at && MascotArt.Frame(_player.Shown, _player.Frame, at.Height) is { } frame)
+            PixelCanvas.Blend(_dibBits, art.Width, art.Height, frame, at.Width, at.Height, at.X, at.Y);
         var screen = Win32.GetDC(0);
-        var dc = Win32.CreateCompatibleDC(screen);
-        var bitmap = Win32.CreateDIBSection(dc, ref header, 0, out var bits, 0, 0);
-        var old = Win32.SelectObject(dc, bitmap);
         try
         {
-            Buffer.MemoryCopy(art.Pixels, (void*)bits, art.Width * art.Height * 4, art.Width * art.Height * 4);
-            var position = new POINT { X = x, Y = y };
+            var position = new POINT { X = _last.X, Y = _last.Y };
             var size = new SIZE { Width = art.Width, Height = art.Height };
             var source = new POINT();
             var blend = new BLENDFUNCTION { BlendOp = 0, SourceConstantAlpha = 255, AlphaFormat = 1 /* AC_SRC_ALPHA */ };
-            UpdateLayeredWindow(hwnd, screen, &position, &size, dc, &source, 0, &blend, 2 /* ULW_ALPHA */);
+            UpdateLayeredWindow(hwnd, screen, &position, &size, _dibDc, &source, 0, &blend, 2 /* ULW_ALPHA */);
         }
-        finally
+        finally { Win32.ReleaseDC(0, screen); }
+    }
+
+    /// One DIB for the label's pixels, kept from frame to frame and made again only when the size changes.
+    private void EnsureDib(int width, int height)
+    {
+        if (_dibDc != 0 && _dibWidth == width && _dibHeight == height) return;
+        FreeDib();
+        var header = new Win32.BITMAPINFOHEADER
         {
-            Win32.SelectObject(dc, old);
-            Win32.DeleteObject(bitmap);
-            Win32.DeleteDC(dc);
-            Win32.ReleaseDC(0, screen);
-        }
+            biSize = (uint)sizeof(Win32.BITMAPINFOHEADER), biWidth = width, biHeight = -height, biPlanes = 1, biBitCount = 32,
+        };
+        var screen = Win32.GetDC(0);
+        _dibDc = Win32.CreateCompatibleDC(screen);
+        Win32.ReleaseDC(0, screen);
+        _dibBitmap = Win32.CreateDIBSection(_dibDc, ref header, 0, out var bits, 0, 0);
+        _dibBits = (uint*)bits;
+        _dibOld = Win32.SelectObject(_dibDc, _dibBitmap);
+        (_dibWidth, _dibHeight) = (width, height);
+    }
+
+    private void FreeDib()
+    {
+        if (_dibDc == 0) return;
+        Win32.SelectObject(_dibDc, _dibOld);
+        Win32.DeleteObject(_dibBitmap);
+        Win32.DeleteDC(_dibDc);
+        (_dibDc, _dibBitmap, _dibOld) = (0, 0, 0);
+        _dibBits = null;
     }
 
     /// A full-screen app or a presentation: the taskbar is out of the way, so the label is too.
@@ -226,7 +315,8 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
     private const uint WS_EX_LAYERED = 0x80000, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x8000000, WS_EX_TOPMOST = 0x8;
     private const uint WM_DESTROY = 0x2, WM_CLOSE = 0x10, WM_SETTINGCHANGE = 0x1A, WM_DISPLAYCHANGE = 0x7E, WM_TIMER = 0x113;
     private const uint WM_MOUSEMOVE = 0x200, WM_LBUTTONUP = 0x202, WM_RBUTTONUP = 0x205, WM_MOUSELEAVE = 0x2A3, WM_MOUSEACTIVATE = 0x21;
-    private const uint WM_APP_UPDATE = 0x8001, TME_LEAVE = 0x2;
+    private const uint WM_APP_UPDATE = 0x8001, TME_LEAVE = 0x2, SPI_GETCLIENTAREAANIMATION = 0x1042;
+    private const nuint AnimationTimer = 2;
     private const int SW_HIDE = 0, SW_SHOWNOACTIVATE = 4, GWLP_HWNDPARENT = -8;
     private const nint MA_NOACTIVATE = 3, IDC_ARROW = 32512;
 
@@ -260,6 +350,8 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
     [LibraryImport("user32.dll")] private static partial void PostQuitMessage(int code);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool PostMessageW(nint hwnd, uint message, nint wParam, nint lParam);
     [LibraryImport("user32.dll")] private static partial nuint SetTimer(nint hwnd, nuint id, uint ms, nint callback);
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool KillTimer(nint hwnd, nuint id);
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool SystemParametersInfoW(uint action, uint param, void* value, uint winIni);
     [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)] private static partial nint FindWindowW(string className, string? windowName);
     [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)] private static partial nint FindWindowExW(nint parent, nint after, string className, string? windowName);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool GetWindowRect(nint hwnd, out RECT rect);

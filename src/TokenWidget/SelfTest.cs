@@ -104,13 +104,14 @@ public static partial class SelfTest
                 foreach (var scale in new[] { 1f, 1.5f })
                 foreach (var plate in new[] { false, true })
                 foreach (var names in new[] { LabelNames.Full, LabelNames.None })
+                foreach (var mascot in new[] { false, true })
                 {
-                    var look = new LabelLook(style, size, LabelShow.Both, names, plate);
+                    var look = new LabelLook(style, size, LabelShow.Both, names, plate) { Mascot = mascot };
                     var styled = TaskbarArt.Items(model.Summary, look);
                     using var flatLabel = TaskbarArt.Label(styled, palette, vertical: false, scale, 48 * scale, hover: false, look);
                     using var sideLabel = TaskbarArt.Label(styled, palette, vertical: true, scale, 48 * scale, hover: false, look);
                     if (flatLabel.Height > 44 * scale || sideLabel.Width > 48 * scale)
-                        misfits.Add($"{style} {size} @{scale} {names}{(plate ? " plate" : "")}: {flatLabel.Width}x{flatLabel.Height}, {sideLabel.Width}x{sideLabel.Height}");
+                        misfits.Add($"{style} {size} @{scale} {names}{(plate ? " plate" : "")}{(mascot ? " Clawd" : "")}: {flatLabel.Width}x{flatLabel.Height}, {sideLabel.Width}x{sideLabel.Height}");
                 }
         Check("every label style fits the taskbar", misfits.Count == 0, string.Join("; ", misfits));
         var sessionOnly = TaskbarArt.Items(model.Summary, LabelLook.Default with { Show = LabelShow.Session, Names = LabelNames.Short });
@@ -118,6 +119,24 @@ public static partial class SelfTest
         Check("the label shows what Settings asks for", sessionOnly is [{ Caption: "5h", Value: "42%" }] && unnamed.Count == 2 && unnamed.All(i => i.Caption == ""),
             string.Join(", ", sessionOnly.Select(i => $"{i.Caption} {i.Value}")));
         Check("rings are the default label style", LabelLook.Current.Style == LabelStyle.Rings);
+
+        // Clawd: every mood's loop loads, starts on the shared pose, and lands in the label's slot.
+        var clips = Enum.GetValues<MascotMood>().Select(m => (Mood: m, Clip: MascotArt.Clip(m))).ToList();
+        Check("Clawd's sprite sheets load for every mood", MascotArt.Available && clips.All(c => c.Clip.Frames >= 24 && c.Clip.Still < c.Clip.Frames),
+            string.Join(", ", clips.Select(c => $"{c.Mood} {c.Clip.Frames}/{c.Clip.Still}")));
+        {
+            using var withClawd = TaskbarArt.Label(items, palette, vertical: false, 1, 48, hover: false, LabelLook.Default with { Mascot = true }, out var slot);
+            using var without = TaskbarArt.Label(items, palette, vertical: false, 1, 48, hover: false);
+            var frame = slot is { } at ? MascotArt.Frame(MascotMood.Panic, MascotArt.Clip(MascotMood.Panic).Still, at.Height) : null;
+            var ink = frame?.Count(p => p >> 24 > 200) ?? 0;
+            Check("Clawd gets a slot before the numbers without making the label taller",
+                slot is { X: >= 0, Y: >= 0 } s && s.X + s.Width <= withClawd.Width && s.Y + s.Height <= withClawd.Height
+                && withClawd.Height == without.Height && withClawd.Width > without.Width && ink > 100,
+                $"{slot} in {withClawd.Width}x{withClawd.Height}, {ink} pixels of ink");
+        }
+        Check("Clawd's mood follows the usage", App.MoodOf(model) is MascotMood.Calm or MascotMood.Working
+            && MascotRules.Mood(false, 100, Severity.Critical, true) == MascotMood.Sleeping
+            && MascotRules.Mood(false, 90, Severity.Critical, false) == MascotMood.Panic, App.MoodOf(model).ToString());
         var weekOnlyPlan = model.Summary! with { Main = [.. model.Summary!.Main.Where(m => m.Id != "session")] };
         Check("session only on a plan without a session still shows the week",
             TaskbarArt.Items(weekOnlyPlan, LabelLook.Default with { Show = LabelShow.Session }) is [{ Caption: "Week" }]);
@@ -258,6 +277,14 @@ public static partial class SelfTest
         Check("picking a label style saves it and redraws the preview", Prefs.Current.LabelStyle == "compact" && preview.Width != ringsWidth,
             $"{Prefs.Current.LabelStyle}, preview {ringsWidth} -> {preview.Width}");
         styleBox.SelectedIndex = 0;
+        await Task.Delay(200);
+        var mascotSwitch = Find<ToggleSwitch>(window.RootElement).First(s => s.Name == "LabelMascotSwitch");
+        var plainWidth = preview.Width;
+        mascotSwitch.IsOn = true;
+        await Task.Delay(300);
+        Check("turning Clawd on saves it and puts him in the preview", Prefs.Current.LabelMascot && preview.Width > plainWidth,
+            $"preview {plainWidth} -> {preview.Width}");
+        mascotSwitch.IsOn = false;
         await Task.Delay(200);
         Check("Settings has the taskbar switches", Find<TextBlock>(window.RootElement).Any(t => t.Text == "Usage on the taskbar")
             && Find<TextBlock>(window.RootElement).Any(t => t.Text == "Week in its own tray icon"));

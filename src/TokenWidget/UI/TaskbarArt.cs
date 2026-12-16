@@ -76,13 +76,22 @@ internal sealed record LabelLook(LabelStyle Style, float TextScale, LabelShow Sh
 {
     public static readonly LabelLook Default = new(LabelStyle.Rings, 1f, LabelShow.Both, LabelNames.Full, false);
 
+    /// Clawd, Claude Code's mascot, before the numbers (MascotArt), in a mood that follows the usage.
+    public bool Mascot { get; init; }
+
     public static LabelLook Current => new(
         Enum.TryParse<LabelStyle>(Prefs.Current.LabelStyle, true, out var style) ? style : Default.Style,
         Prefs.Current.LabelSize switch { "small" => 0.9f, "large" => 1.15f, _ => 1f },
         Enum.TryParse<LabelShow>(Prefs.Current.LabelShow, true, out var show) ? show : LabelShow.Both,
         Enum.TryParse<LabelNames>(Prefs.Current.LabelNames, true, out var names) ? names : LabelNames.Full,
-        Prefs.Current.LabelPlate);
+        Prefs.Current.LabelPlate) { Mascot = Prefs.Current.LabelMascot };
 }
+
+/// Which of Clawd's frames to draw.
+internal readonly record struct MascotPose(MascotMood Mood, int Frame);
+
+/// Where Clawd goes in a label, in its pixels. The taskbar label draws his frames there as he moves.
+internal readonly record struct MascotSlot(int X, int Y, int Width, int Height);
 
 /// Draws the tray icon numbers and the taskbar label. Sizes are in physical pixels; the label
 /// takes the taskbar's scale (dpi / 96) and keeps to the 4 epx grid at 100 %.
@@ -142,13 +151,24 @@ internal static class TaskbarArt
     /// The label: one block per item (Compact: one for all), side by side on a horizontal taskbar,
     /// stacked on a vertical one. thickness: the taskbar's short side in physical pixels; the label
     /// stays inside it, shrinking its text when the size chosen in Settings would not fit.
-    public static PixelCanvas Label(IReadOnlyList<TaskbarItem> items, TaskbarPalette palette, bool vertical, float scale, float thickness, bool hover, LabelLook? look = null)
+    public static PixelCanvas Label(IReadOnlyList<TaskbarItem> items, TaskbarPalette palette, bool vertical, float scale, float thickness, bool hover, LabelLook? look = null, MascotPose? mascot = null)
+    {
+        var label = Label(items, palette, vertical, scale, thickness, hover, look, out var slot);
+        if (slot is not { } at) return label;
+        var pose = mascot ?? new MascotPose(MascotMood.Calm, MascotArt.Clip(MascotMood.Calm).Still);
+        if (MascotArt.Frame(pose.Mood, pose.Frame, at.Height) is { } frame) label.Blend(frame, at.Width, at.Height, at.X, at.Y);
+        return label;
+    }
+
+    /// The label with room left for Clawd, when the look has him: slot says where his frames go.
+    public static PixelCanvas Label(IReadOnlyList<TaskbarItem> items, TaskbarPalette palette, bool vertical, float scale, float thickness, bool hover, LabelLook? look, out MascotSlot? slot)
     {
         look ??= LabelLook.Default;
+        slot = null;
         var size = look.TextScale;
         for (var attempt = 0; ; attempt++)
         {
-            var (width, height, blocks, pad) = Layout(items, palette, vertical, scale * size, thickness, look);
+            var (width, height, blocks, pad, mascot) = Layout(items, palette, vertical, scale * size, thickness, look);
             var room = thickness - MathF.Round(4 * scale);
             var tooBig = vertical ? width > thickness : height > room;
             if (tooBig && attempt < 6 && size > 0.7f)
@@ -168,23 +188,24 @@ internal static class TaskbarArt
             float x = pad, y = pad;
             foreach (var block in blocks)
             {
-                if (vertical)
+                var (bx, by, bw) = vertical ? (pad, y, canvas.Width - pad * 2) : (x, (canvas.Height - block.Height) / 2, block.Width);
+                if (ReferenceEquals(block, mascot))
                 {
-                    block.Draw(canvas, pad, y, canvas.Width - pad * 2);
-                    y += block.Height + MathF.Round(BlockGap * scale * size);
+                    // Clawd's frame is centered in his block, on whole pixels so it copies 1:1.
+                    var h = (int)MathF.Round(block.Height);
+                    var w = MascotArt.WidthFor(h);
+                    slot = new MascotSlot((int)MathF.Round(bx + (bw - w) / 2), (int)MathF.Round(by + (block.Height - h) / 2), w, h);
                 }
-                else
-                {
-                    block.Draw(canvas, x, (canvas.Height - block.Height) / 2, block.Width);
-                    x += block.Width + MathF.Round(BlockGap * scale * size);
-                }
+                else block.Draw(canvas, bx, by, bw);
+                if (vertical) y += block.Height + MathF.Round(BlockGap * scale * size);
+                else x += block.Width + MathF.Round(BlockGap * scale * size);
             }
             canvas.Flush();
             return canvas;
         }
     }
 
-    private static (float Width, float Height, List<Block> Blocks, float Pad) Layout(
+    private static (float Width, float Height, List<Block> Blocks, float Pad, Block? Mascot) Layout(
         IReadOnlyList<TaskbarItem> items, TaskbarPalette palette, bool vertical, float scale, float thickness, LabelLook look)
     {
         float S(float v) => MathF.Round(v * scale);
@@ -327,6 +348,18 @@ internal static class TaskbarArt
                 break;
         }
 
+        // Clawd first: as tall as the tallest block, so he never makes the label taller, and on a side
+        // taskbar no wider than it.
+        Block? clawd = null;
+        if (look.Mascot && MascotArt.Available)
+        {
+            var h = blocks.Count > 0 ? blocks.Max(b => b.Height) : S(36);
+            if (vertical) h = MathF.Min(h, MathF.Floor((thickness - pad * 2 - S(4)) / MascotArt.Aspect));
+            h = MathF.Round(h);
+            clawd = new Block(MascotArt.WidthFor((int)h), h, (_, _, _, _) => { });
+            blocks.Insert(0, clawd);
+        }
+
         var gap = S(BlockGap);
         float width, height;
         if (vertical)
@@ -339,6 +372,6 @@ internal static class TaskbarArt
             width = blocks.Sum(b => b.Width) + Math.Max(0, blocks.Count - 1) * gap + pad * 2;
             height = blocks.Select(b => b.Height).DefaultIfEmpty(0).Max() + pad * 2;
         }
-        return (width, height, blocks, pad);
+        return (width, height, blocks, pad, clawd);
     }
 }
