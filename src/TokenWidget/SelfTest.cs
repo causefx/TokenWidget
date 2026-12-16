@@ -151,6 +151,37 @@ public static partial class SelfTest
         Check("Settings has the usage colors and levels", Find<ComboBox>(window.RootElement).Any(b => b.Name == "ColorsBox" && b.Items.Count == UsageColors.Presets.Length)
             && Find<NumberBox>(window.RootElement).Any(b => b.Name == "WarningBox" && b.Value == 60)
             && Find<NumberBox>(window.RootElement).Any(b => b.Name == "CriticalBox" && b.Value == 85));
+
+        // The same change through Settings, as a person makes it: the list keeps the choice through the
+        // repaint, and the swatch and the usage page's ring take the new color.
+        var expander = Find<CommunityToolkit.WinUI.Controls.SettingsExpander>(window.RootElement).First(x => x.Name == "ColorsExpander");
+        expander.IsExpanded = true;
+        await Task.Delay(300);
+        var colorsBox = Find<ComboBox>(window.RootElement).First(b => b.Name == "ColorsBox");
+        colorsBox.SelectedIndex = Array.FindIndex(UsageColors.Presets, p => p.Id == "neon");
+        await Task.Delay(500);
+        var cards = window.RootElement.ActualTheme == ElementTheme.Dark ? UsageColors.CardDark : UsageColors.CardLight;
+        var neonColor = UsageColors.ToColor(UsageColors.Resolve(neon, Severity.Normal, cards));
+        var swatch = (Find<Button>(window.RootElement).FirstOrDefault(b => b.Name == "NormalButton")?.Content as Border)?.Background as SolidColorBrush;
+        Check("picking a preset in Settings keeps it and repaints the swatch",
+            (colorsBox.SelectedItem as ComboBoxItem)?.Tag as string == "neon" && Prefs.Current.UsageColors == "neon" && swatch?.Color == neonColor,
+            $"{(colorsBox.SelectedItem as ComboBoxItem)?.Tag}, swatch {swatch?.Color}, want {neonColor}");
+        window.Show(SidebarPage.Usage.Id());
+        await Task.Delay(500);
+        var ring = Find<ProgressRing>(window.RootElement).FirstOrDefault()?.Foreground as SolidColorBrush;
+        Check("the usage rings take the preset", ring?.Color == neonColor, $"{ring?.Color}, want {neonColor}");
+        window.Show("settings");
+        await Task.Delay(300);
+        Find<ComboBox>(window.RootElement).First(b => b.Name == "ColorsBox").SelectedIndex = 0;
+        await Task.Delay(300);
+        var warningBox = Find<NumberBox>(window.RootElement).First(b => b.Name == "WarningBox");
+        var criticalBox = Find<NumberBox>(window.RootElement).First(b => b.Name == "CriticalBox");
+        warningBox.Value = 90;
+        Check("a warning level past the critical one pushes it up", criticalBox.Value == 91 && UsageColors.Thresholds == new UsageThresholds(90, 91),
+            $"{warningBox.Value}/{criticalBox.Value}");
+        warningBox.Value = 60;
+        criticalBox.Value = 85;
+        Check("the colors and levels go back to Windows, 60 and 85", Prefs.Current.UsageColors == UsageColors.WindowsId && UsageColors.Thresholds == UsageThresholds.Default);
         Check("Settings has the taskbar switches", Find<TextBlock>(window.RootElement).Any(t => t.Text == "Usage on the taskbar")
             && Find<TextBlock>(window.RootElement).Any(t => t.Text == "Week in its own tray icon"));
         Check("Settings shows the Claude Code folder",Find<TextBlock>(window.RootElement).Any(t => t.Text.Contains(".claude", StringComparison.OrdinalIgnoreCase) || t.Text.Contains("CLAUDE_CONFIG_DIR", StringComparison.Ordinal)));

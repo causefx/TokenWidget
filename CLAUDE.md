@@ -25,7 +25,7 @@ the tray, and a Widgets board widget. Local SQLite database of fetched answers, 
 
 - The tray icon draws the session number over a bar (`UI/TaskbarArt.TrayGlyph`); an optional second icon (uID 2) shows the week. Windows 11 hides new tray icons until the user turns them on in Taskbar settings; never promote them from code.
 - `UI/TaskbarLabel` is the label on the taskbar: a layered popup owned by `Shell_TrayWnd`, left of `TrayNotifyWnd` (or above it on a vertical taskbar). Windows 11 has no deskbands, so this is the only way. It runs on its own thread because a cross-process owner joins input queues: keep it free of UI-thread work. It hides for full-screen apps, an auto-hidden taskbar, and when it would cover the app buttons.
-- Drawing is GDI+ through the flat API (`UI/PixelCanvas`), no System.Drawing. Colors come from `TaskbarPalette`: the taskbar's theme (`SystemUsesLightTheme`), not the app's, and Windows' caution and critical colors for that surface.
+- Drawing is GDI+ through the flat API (`UI/PixelCanvas`), no System.Drawing. Colors come from `TaskbarPalette`: the taskbar's theme (`SystemUsesLightTheme`), not the app's, with the usage colors from `UsageColors` shaded for that surface (the "Windows" preset is Windows' caution and critical colors).
 - Snapshot mode writes `taskbar-light.png` and `taskbar-dark.png` (icons at every scale, the label horizontal and vertical). Look at them after changing either.
 
 ## Layout

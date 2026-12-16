@@ -50,7 +50,9 @@ public sealed partial class SettingsPage : Page
 
         FillColorsBox();
         foreach (var button in new[] { NormalButton, WarningButton, CriticalButton }) button.Click += OnPickColor;
-        ActualThemeChanged += (_, _) => FillColorsBox();
+        // Changing the colors flips the theme to repaint (Theme.Reapply): only the dots follow, so the
+        // list is never rebuilt inside its own SelectionChanged.
+        ActualThemeChanged += (_, _) => PaintDots();
         WarningBox.Value = UsageColors.Thresholds.Warning;
         CriticalBox.Value = UsageColors.Thresholds.Critical;
 
@@ -121,6 +123,7 @@ public sealed partial class SettingsPage : Page
         var was = _loading;
         _loading = true;
         ColorsBox.Items.Clear();
+        _dots.Clear();
         var choices = UsageColors.Presets.ToList();
         if (UsageColors.Custom is { } custom) choices.Add(new(UsageColors.CustomId, "Custom", custom));
         foreach (var preset in choices)
@@ -128,19 +131,23 @@ public sealed partial class SettingsPage : Page
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Space.Xs };
             foreach (var severity in new[] { Severity.Normal, Severity.Warning, Severity.Critical })
             {
-                row.Children.Add(new Ellipse
-                {
-                    Width = Space.Md,
-                    Height = Space.Md,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Fill = new SolidColorBrush(UsageColors.ToColor(Shade(preset, severity))),
-                });
+                var dot = new Ellipse { Width = Space.Md, Height = Space.Md, VerticalAlignment = VerticalAlignment.Center };
+                _dots.Add((preset, severity, dot));
+                row.Children.Add(dot);
             }
             row.Children.Add(new TextBlock { Text = preset.Name, Margin = new Thickness(Space.Xs, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
             ColorsBox.Items.Add(new ComboBoxItem { Content = row, Tag = preset.Id });
         }
         ColorsBox.SelectedIndex = Math.Max(0, choices.FindIndex(p => p.Id == UsageColors.Current.Id));
+        PaintDots();
         _loading = was;
+    }
+
+    private readonly List<(UsageColorPreset Preset, Severity Severity, Ellipse Dot)> _dots = [];
+
+    private void PaintDots()
+    {
+        foreach (var (preset, severity, dot) in _dots) dot.Fill = new SolidColorBrush(UsageColors.ToColor(Shade(preset, severity)));
     }
 
     /// A preset's color on this page's cards.
@@ -208,7 +215,10 @@ public sealed partial class SettingsPage : Page
         _loading = false;
         Prefs.Current.WarningPercent = levels.Warning;
         Prefs.Current.CriticalPercent = levels.Critical;
-        SaveAndApply();
+        // No brush changes, so no repaint: the usage page reads the levels when it opens.
+        if (!AppPaths.IsOverridden) Prefs.Current.Save();
+        App.UpdateTaskbar();
+        WidgetServer.Provider?.UpdateAll();
     }
 
     private static void SaveAndApply()
