@@ -30,7 +30,8 @@ public sealed partial class UsageWidgetProvider : IWidgetProvider
         // Widgets pinned before this process started: the board still shows them.
         try
         {
-            foreach (var info in WidgetManager.GetDefault().GetWidgetInfos())
+            // Null, not empty, when nothing is pinned yet.
+            foreach (var info in WidgetManager.GetDefault().GetWidgetInfos() ?? [])
             {
                 var context = info.WidgetContext;
                 lock (_lock) _widgets[context.Id] = (SizeOf(context.Size), context.IsActive);
