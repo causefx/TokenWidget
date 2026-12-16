@@ -19,7 +19,8 @@ HEIGHT = 96           # sprite height in pixels: the label is about 40 epx tall,
 COLUMNS = 8           # frames per row in a sheet
 BODY = 0.5            # share of the sprite height the calm pose takes
 BELOW = 40            # source pixels under the feet where falling props fade out
-# The frame each state rests on between loops; the rest pick the frame furthest from the start pose.
+# The frame that shows each state best (held when animations are off); unlisted states take the frame
+# furthest from the start pose.
 STILL = {"calm": 0}
 SHIP = HERE.parent.parent / "src" / "TokenWidget" / "Assets" / "Mascot"
 OUT = HERE / "out"

@@ -13,19 +13,19 @@ public class MascotTests
     public void MoodFollowsTheMostUrgentThing(bool lost, double fill, Severity worst, bool working, MascotMood expected) =>
         Assert.Equal(expected, MascotRules.Mood(lost, fill, worst, working));
 
-    // Calm rests on frame 0, panic on frame 2; every clip has 6 frames.
+    // Every clip has 6 frames; panic's telling frame is 2.
     private static MascotPlayer Player() => new(m => new MascotClip(6, m == MascotMood.Panic ? 2 : 0), fps: 10);
 
     [Fact]
-    public void FirstMoodPlaysOneLoopThenRestsOnItsStillFrame()
+    public void ALoopEndsOnTheSharedPoseAndRestsThere()
     {
         var p = Player();
-        p.Set(MascotMood.Panic);
+        p.Set(MascotMood.Sweating);
         var frames = new List<int>();
         TimeSpan wait;
         do { wait = p.Advance(); frames.Add(p.Frame); } while (p.Playing);
-        Assert.Equal([3, 4, 5, 0, 1, 2], frames);
-        Assert.Equal(MascotRules.Rest(MascotMood.Panic), wait);
+        Assert.Equal([1, 2, 3, 4, 5, 0], frames);
+        Assert.Equal(MascotRules.Rest(MascotMood.Sweating), wait);
     }
 
     [Fact]
@@ -33,10 +33,10 @@ public class MascotTests
     {
         var p = Player();
         p.Set(MascotMood.Panic);
-        p.Advance();                       // frame 3 of panic
+        p.Advance(); p.Advance();          // frames 1, 2 of panic
         p.Set(MascotMood.Calm);
         Assert.Equal(MascotMood.Panic, p.Shown);
-        p.Advance(); p.Advance();          // 4, 5
+        p.Advance(); p.Advance(); p.Advance();   // 3, 4, 5
         Assert.Equal(MascotMood.Panic, p.Shown);
         p.Advance();                       // 0: the shared pose, calm takes over
         Assert.Equal((MascotMood.Calm, 0), (p.Shown, p.Frame));

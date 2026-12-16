@@ -13,7 +13,7 @@ on the taskbar label, in a mood that follows the usage (`MascotRules.Mood` in Co
 3. `extract.py` keys out the green, crops every mood to one box (so Clawd keeps his size and place),
    fills his eyes dark (they are holes, which would turn light on a light taskbar), outlines light
    props, and writes `src/TokenWidget/Assets/Mascot/<mood>.png` (8 frames a row, 96 px tall,
-   12 fps, 48 frames) and `mascot.json` (frames, and the still frame each mood rests on).
+   12 fps, 48 frames) and `mascot.json` (frames, and the "still": the frame that shows the mood best, held when Windows' animation effects are off and in previews; between loops Clawd rests on frame 0).
    `box.json` keeps the crop box: delete it only when every clip is redone.
 4. `review.py` writes `out/review.png`: every mood at 40, 50 and 60 px on both taskbar colors.
 
