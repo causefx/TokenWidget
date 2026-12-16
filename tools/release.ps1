@@ -36,9 +36,14 @@ if ($Token) { $download += @('--token', $Token) }
 & vpk @download 2>&1 | Select-Object -Last 2
 
 $notes = Join-Path $work 'notes.md'
-$changes = git -C $root log --pretty='- %s' -n 30 "$(git -C $root describe --tags --abbrev=0 2>$null)..HEAD" 2>$null
+# The changes since the previous tag. In CI HEAD carries this version's tag, so leave it out.
+$previous = git -C $root describe --tags --abbrev=0 --exclude "v$Version" HEAD 2>$null
+$changes = if ($previous) { git -C $root log --pretty='- %s' -n 30 "$previous..HEAD" 2>$null }
 if (-not $changes) { $changes = '- First release.' }
-Set-Content $notes "## What's new`n`n$($changes -join "`n")" -Encoding utf8
+$global:LASTEXITCODE = 0
+$install = "## Install`n`nDownload **$packId-win-Setup.exe** below and run it. It isn't code-signed yet: if SmartScreen says " +
+    "`"Windows protected your PC`", choose **More info**, then **Run anyway**. Installed copies update themselves."
+Set-Content $notes "## What's new`n`n$($changes -join "`n")`n`n$install" -Encoding utf8
 & vpk pack --packId $packId --packVersion $Version --packDir $app --mainExe "$name.exe" --packTitle $name --packAuthors $name `
     --icon "$root\src\$name\Assets\AppIcon.ico" --releaseNotes $notes --outputDir $packages --shortcuts 'StartMenuRoot'
 if ($LASTEXITCODE) { Write-Output 'vpk pack failed'; exit 1 }
