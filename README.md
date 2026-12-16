@@ -1,0 +1,77 @@
+# TokenWidget
+
+Your Claude usage limits on Windows 11: the 5-hour session, the weekly limit, per-model weekly
+limits, and extra credits, in a window, in the tray, on the taskbar, and on the Widgets board.
+
+A Windows port of [TokenEater](https://github.com/AThevon/TokenEater) for macOS.
+
+![The usage window](docs/images/usage.png)
+
+## Install
+
+1. Download **TokenWidget.App-win-Setup.exe** from the [latest release](https://github.com/causefx/TokenWidget/releases/latest).
+2. Run it. It installs for you only, in `%LOCALAPPDATA%\TokenWidget.App`, with no administrator rights,
+   and adds TokenWidget to the Start menu.
+3. The installer isn't code-signed yet, so Windows SmartScreen may say "Windows protected your PC".
+   Choose **More info**, then **Run anyway**.
+
+You need [Claude Code](https://claude.com/claude-code) signed in on the same PC: TokenWidget reads
+its sign-in (read only) and asks Anthropic for your usage, nothing else.
+
+TokenWidget updates itself: it checks GitHub for a new version every few hours, downloads it in
+the background, and asks before restarting (Settings > Updates, or the tray menu).
+
+To uninstall, use Settings > Apps > Installed apps > TokenWidget. Your saved usage history and
+settings stay in `%LOCALAPPDATA%\TokenWidget`; delete that folder too to remove everything.
+
+## What you get
+
+- **Window**: session and weekly rings with reset countdowns and pacing, per-model limits, extra credits.
+- **Tray**: the session (and optionally the week) as a number in the tray icon.
+- **Taskbar**: session and week next to the tray, in five styles (rings, minimal, compact, capsule,
+  classic), with size, names, and a background to choose from.
+- **Widgets board** (Win+W): a Claude usage widget in three sizes.
+- **Colors**: presets from TokenEater or your own, and the warning and critical levels.
+
+![Taskbar label settings](docs/images/label-settings.png)
+
+### Tray icons
+
+Windows hides new tray icons behind the arrow. To keep TokenWidget's on the taskbar, open
+Settings > Personalization > Taskbar > Other system tray icons and turn on TokenWidget (the
+**Taskbar settings** button in TokenWidget's Settings opens it).
+
+### The widget
+
+The Widgets board only lists widgets from apps with a package identity. Until releases are
+code-signed, TokenWidget gets one through Windows' Developer Mode:
+
+1. Turn on Developer Mode: Windows Settings > System > For developers.
+2. In TokenWidget, open Settings > Widgets board and press **Set up widget**, then **Restart TokenWidget**.
+3. Press Win+W, choose **+** (Add widgets), then TokenWidget.
+
+Everything else works without it.
+
+## Privacy
+
+TokenWidget reads `%USERPROFILE%\.claude\.credentials.json` (or `CLAUDE_CONFIG_DIR`) and never
+changes, refreshes, or sends your sign-in anywhere but `api.anthropic.com/api/oauth/usage`. Usage
+answers are kept in a local SQLite file. Update checks go to GitHub.
+
+## Build it yourself
+
+Needs Windows 11 and the [.NET 10 SDK](https://dotnet.microsoft.com/download). No Visual Studio.
+
+```powershell
+./build.ps1 -Open                      # build and install for this PC, then start it
+dotnet test tests/TokenWidget.Core.Tests
+tools/selftest.ps1                     # the app's own checks on sample data
+tools/release.ps1 -Version 1.2.3       # Setup.exe and update packages (needs: dotnet tool install -g vpk)
+```
+
+Releases are made by pushing a tag: `git tag v1.2.3; git push origin v1.2.3` runs
+`.github/workflows/release.yml`, which builds, packs, and publishes the GitHub release.
+
+## License
+
+MIT. TokenEater's MIT license is in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

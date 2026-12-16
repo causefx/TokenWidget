@@ -14,6 +14,11 @@ public static partial class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // First, before the single-instance check: the installer and updater start the exe with
+        // their own arguments, and these hooks run and exit without ever reaching a running copy.
+        Velopack.VelopackApp.Build()
+            .OnBeforeUninstallFastCallback(_ => AppUpdates.BeforeUninstall())
+            .Run();
         WinRT.ComWrappersSupport.InitializeComWrappers();
         // One key per database: a test copy (APP_STORE in %TEMP%) runs next to the real app.
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(AppPaths.Store.ToLowerInvariant())))[..12];

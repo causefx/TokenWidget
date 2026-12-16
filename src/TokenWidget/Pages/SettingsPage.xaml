@@ -182,7 +182,7 @@
                     <toolkit:SettingsCard.HeaderIcon>
                         <FontIcon Glyph="&#xF246;" />
                     </toolkit:SettingsCard.HeaderIcon>
-                    <TextBlock x:Name="WidgetStatus" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <Button x:Name="WidgetButton" Click="OnWidgetButton" Content="Set up widget" Visibility="Collapsed" />
                 </toolkit:SettingsCard>
 
                 <TextBlock
@@ -218,6 +218,12 @@
                             <ImageIcon Source="ms-appx:///Assets/AppIcon.png" />
                         </toolkit:SettingsCard.HeaderIcon>
                         <Button Click="OnOpenDataFolder" Content="Open data folder" />
+                    </toolkit:SettingsCard>
+                    <toolkit:SettingsCard x:Name="UpdatesCard" Header="Updates">
+                        <toolkit:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE895;" />
+                        </toolkit:SettingsCard.HeaderIcon>
+                        <Button x:Name="UpdateButton" Click="OnUpdateButton" Content="Check for updates" />
                     </toolkit:SettingsCard>
                     <toolkit:SettingsCard Description="A Windows port of TokenEater by AThevon, MIT license." Header="Based on TokenEater">
                         <toolkit:SettingsCard.HeaderIcon>

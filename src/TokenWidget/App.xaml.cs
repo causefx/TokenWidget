@@ -60,6 +60,7 @@ public partial class App : Application
         var poller = new UsagePoller(() => IsTestRun ? null : ClaudeCredentialsFile.Read(configFolder), fetch, store);
         Model = new AppModel(store, poller);
         MainWindow = new MainWindow(Model);
+        AppUpdates.Start(MainWindow.DispatcherQueue);
 
         // The widget provider serves the board from the same state. Registered whenever the process
         // has the package identity (tools/register-widget.ps1); otherwise the board never asks.
@@ -110,6 +111,7 @@ public partial class App : Application
         ("Open TokenWidget", ShowWindow, true),
         ("Refresh now", Model.Refresh, !Model.State.IsRefreshing),
         ("Open usage on claude.ai", () => Process.Start(new ProcessStartInfo("https://claude.ai/settings/usage") { UseShellExecute = true }), true),
+        .. (AppUpdates.ReadyVersion is { } version ? new List<(string, Action?, bool)> { ($"Restart to update to {version}", () => AppUpdates.RestartToUpdate(MainWindow.Visible), true) } : []),
         ("-", null, false),
         ("Quit TokenWidget", Quit, true),
     ];
@@ -226,9 +228,16 @@ public partial class App : Application
         Win32.ForceForeground(MainWindow.Handle());
     }
 
-    public static void Quit()
+    /// Starts again with a fresh process: the widget's package identity only arrives at launch.
+    public static void Restart()
     {
-        _quitting = true;
+        ReleaseShell();
+        Microsoft.Windows.AppLifecycle.AppInstance.Restart("");
+    }
+
+    /// The tray icons, the taskbar label, and the widget provider: gone before the process is.
+    private static void ReleaseShell()
+    {
         WidgetServer.Unregister();
         _label?.Dispose();
         _label = null;
@@ -236,6 +245,12 @@ public partial class App : Application
         _weekTray = null;
         _tray?.Dispose();
         _tray = null;
+    }
+
+    public static void Quit()
+    {
+        _quitting = true;
+        ReleaseShell();
         _credentialsWatcher?.Dispose();
         Model.Poller.Dispose();
         Current.Exit();

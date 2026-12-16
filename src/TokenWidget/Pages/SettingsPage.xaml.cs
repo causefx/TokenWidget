@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Reflection;
 using TokenWidget.Core.Usage;
 using TokenWidget.UI;
 using TokenWidget.Widgets;
@@ -38,8 +37,7 @@ public sealed partial class SettingsPage : Page
         }
         AccentBox.SelectedIndex = Math.Max(0, Array.FindIndex(Theme.All, a => a.Id == Prefs.Current.Accent));
 
-        var version = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-        AboutCard.Description = $"Version {version?.Split('+')[0]}. Reads your Claude Code sign-in and calls only api.anthropic.com/api/oauth/usage. Saved usage stays on this PC.";
+        AboutCard.Description = $"Reads your Claude Code sign-in and calls only api.anthropic.com/api/oauth/usage. Saved usage stays on this PC.";
 
         var folder = ClaudeCredentialsFile.ConfigFolder();
         var custom = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR"));
@@ -71,9 +69,10 @@ public sealed partial class SettingsPage : Page
         LoginSwitch.IsOn = LoginItem.IsOn;
         LoginSwitch.IsEnabled = !AppPaths.IsOverridden;
 
-        WidgetStatus.Text = WidgetServer.HasPackageIdentity
-            ? "Ready. Press Win+W, choose Add widgets, then TokenWidget."
-            : "Not set up yet: run tools/register-widget.ps1 once.";
+        ShowWidgetState();
+        ShowUpdates();
+        AppUpdates.Changed += ShowUpdates;
+        Unloaded += (_, _) => AppUpdates.Changed -= ShowUpdates;
         _loading = false;
     }
 
@@ -171,6 +170,70 @@ public sealed partial class SettingsPage : Page
         image.Width = art.Width / scale;
         image.Height = art.Height / scale;
         image.Source = bitmap;
+    }
+
+    /// The widget needs package identity. A build gets it from tools/register-widget.ps1; an
+    /// installed copy registers the package it carries, which takes Developer Mode when unsigned.
+    private void ShowWidgetState()
+    {
+        if (WidgetServer.HasPackageIdentity)
+        {
+            WidgetCard.Description = "Ready. Press Win+W, choose Add widgets, then TokenWidget.";
+            WidgetButton.Visibility = Visibility.Collapsed;
+        }
+        else if (WidgetSetup.CanSetUp)
+        {
+            WidgetCard.Description = "Not on the board yet. Windows lists widgets only from signed apps, or from any app once Developer Mode is on.";
+            WidgetButton.Content = "Set up widget";
+            WidgetButton.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            WidgetCard.Description = "Not set up yet: run tools/register-widget.ps1 once.";
+            WidgetButton.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private bool _widgetRegistered;
+
+    private async void OnWidgetButton(object sender, RoutedEventArgs e)
+    {
+        if (_widgetRegistered)
+        {
+            App.Restart();
+            return;
+        }
+        if (!WidgetSetup.DeveloperMode)
+        {
+            Process.Start(new ProcessStartInfo("ms-settings:developers") { UseShellExecute = true });
+            WidgetCard.Description = "Turn on Developer Mode in the page that just opened, then press Set up widget again.";
+            return;
+        }
+        WidgetButton.IsEnabled = false;
+        var error = await WidgetSetup.RegisterAsync();
+        WidgetButton.IsEnabled = true;
+        if (error is null)
+        {
+            _widgetRegistered = true;
+            WidgetCard.Description = "Set up. Restart TokenWidget to finish, then press Win+W, choose Add widgets, then TokenWidget.";
+            WidgetButton.Content = "Restart TokenWidget";
+        }
+        else WidgetCard.Description = $"Couldn't set up the widget: {error.Trim()}";
+    }
+
+    private void ShowUpdates()
+    {
+        var ready = AppUpdates.ReadyVersion;
+        UpdatesCard.Description = $"Version {AppUpdates.CurrentVersion}. {AppUpdates.Status}";
+        UpdateButton.Content = ready is null ? "Check for updates" : "Restart to update";
+        UpdateButton.Visibility = AppUpdates.IsInstalled ? Visibility.Visible : Visibility.Collapsed;
+        UpdateButton.IsEnabled = !AppUpdates.IsBusy;
+    }
+
+    private void OnUpdateButton(object sender, RoutedEventArgs e)
+    {
+        if (AppUpdates.ReadyVersion is not null) AppUpdates.RestartToUpdate(showWindow: true);
+        else _ = AppUpdates.CheckAsync();
     }
 
     private void OnOpenTaskbarSettings(object sender, RoutedEventArgs e) =>

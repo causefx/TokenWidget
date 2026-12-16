@@ -4,6 +4,9 @@
          One folder per checkout, named after it, so agents in separate git worktrees never share build output. -->
     <ArtifactsPath>$(LOCALAPPDATA)\Dev\TokenWidget\$([System.IO.Path]::GetFileName($(MSBuildThisFileDirectory.TrimEnd('\'))))</ArtifactsPath>
     <LangVersion>latest</LangVersion>
+    <!-- The release version: tools/release.ps1 and the GitHub workflow pass -p:Version from the tag (v1.2.3).
+         Velopack needs a higher one for every release. -->
+    <Version>1.0.0</Version>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>

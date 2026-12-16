@@ -220,6 +220,11 @@ public static partial class SelfTest
             $"{Prefs.Current.LabelStyle}, preview {ringsWidth} -> {preview.Width}");
         styleBox.SelectedIndex = 0;
         await Task.Delay(200);
+        var updates = Find<CommunityToolkit.WinUI.Controls.SettingsCard>(window.RootElement).FirstOrDefault(c => c.Name == "UpdatesCard");
+        Check("Settings shows the version and whether it updates", updates?.Description is string d && d.StartsWith("Version ", StringComparison.Ordinal) && d.Contains("test runs", StringComparison.Ordinal),
+            updates?.Description?.ToString() ?? "no card");
+        var widgetCard = Find<CommunityToolkit.WinUI.Controls.SettingsCard>(window.RootElement).FirstOrDefault(c => c.Name == "WidgetCard");
+        Check("Settings says how to get the widget", widgetCard?.Description is string w && w.Length > 0, widgetCard?.Description?.ToString() ?? "no card");
         Check("Settings has the taskbar switches", Find<TextBlock>(window.RootElement).Any(t => t.Text == "Usage on the taskbar")
             && Find<TextBlock>(window.RootElement).Any(t => t.Text == "Week in its own tray icon"));
         Check("Settings shows the Claude Code folder",Find<TextBlock>(window.RootElement).Any(t => t.Text.Contains(".claude", StringComparison.OrdinalIgnoreCase) || t.Text.Contains("CLAUDE_CONFIG_DIR", StringComparison.Ordinal)));

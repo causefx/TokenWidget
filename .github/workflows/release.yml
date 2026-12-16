@@ -1,0 +1,33 @@
+# Push a tag to release: git tag v1.0.1; git push origin v1.0.1
+# Builds on GitHub's Windows machine, runs the unit tests, packs Setup.exe and the update packages
+# with Velopack, and publishes them as the GitHub release for that tag. Installed copies of
+# TokenWidget find the new version there within six hours, or at once from Settings > Updates.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Unit tests
+        run: dotnet test tests/TokenWidget.Core.Tests
+      - name: Install vpk
+        run: dotnet tool install -g vpk --version 1.2.161
+      - name: Build, pack, and publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_DIR: ${{ runner.temp }}\release
+        run: |
+          $version = '${{ github.ref_name }}'.TrimStart('v')
+          ./tools/release.ps1 -Version $version -Upload -SkipSelfTest -Token $env:GH_TOKEN
+          if ($LASTEXITCODE) { exit 1 }

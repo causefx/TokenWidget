@@ -29,6 +29,15 @@ the tray, and a Widgets board widget. Local SQLite database of fetched answers, 
 - The label has styles (Rings, the default; Minimal, Compact, Capsule, Classic) and options (what to show, names, text size, background), from `LabelLook` in `UI/TaskbarArt.cs`, set in Settings > Taskbar with a live preview drawn by the same code. Each style is a list of blocks laid out side by side or stacked; on a side taskbar long names shrink first, then the whole label shrinks to fit. The self-test checks every style and size fits at 100 % and 150 %.
 - Snapshot mode writes `taskbar-light.png` and `taskbar-dark.png` (icons at every scale, the label horizontal and vertical) and `taskbar-styles-light.png` / `-dark.png` (every style and option). Look at them after changing either.
 
+## Releases and updates
+
+- People install with Velopack's `Setup.exe` from GitHub Releases; installed copies update from there (`AppUpdates.cs`: check a minute after start and every 6 h, download in the background, "Restart to update" in Settings and the tray). `VelopackApp.Build().Run()` is the first line of `Program.Main`, before the single-instance check: its install and uninstall hooks must never be redirected to a running copy.
+- Release: `git tag v1.2.3; git push origin v1.2.3` runs `.github/workflows/release.yml` (unit tests, `tools/release.ps1 -Upload`). Locally `tools/release.ps1 -Version 1.2.3` packs into `%LOCALAPPDATA%\Dev\TokenWidget\release\packages`. Run `tools/selftest.ps1` before tagging: CI skips the self-test because it opens a window.
+- The pack id is `TokenWidget.App`, never `TokenWidget`: Velopack installs to and on uninstall deletes `%LOCALAPPDATA%\<pack id>`, and `%LOCALAPPDATA%\TokenWidget` holds the user's data. Never change the pack id after a release.
+- Releases are self-contained, not NativeAOT: the widget's COM registration (`WidgetServer.CoRegisterClassObject` with built-in COM marshalling) and `JsonArray.Add<T>` in `WidgetCards` warn under AOT.
+- Releases are unsigned (SmartScreen warns). The widget needs package identity: a release carries the sparse package in `WidgetPackage\` (`tools/stage-widget-package.ps1`), and Settings > Widgets board registers it from the data folder in Developer Mode (`Widgets/WidgetSetup.cs`). Signing would let it register without Developer Mode.
+- Test the whole loop without GitHub: pack two versions with `RELEASE_DIR` set, install the older `Setup.exe --silent` with `APP_STORE` (a %TEMP% file), `APP_UPDATE_SOURCE=<packages folder>` and `APP_UPDATE_APPLY=1` in the environment, start it, and it updates itself. `Update.exe --uninstall --silent` removes it.
+
 ## Layout
 
 - `src/TokenWidget/` the app. `App.xaml.cs` lists the agent flags and wires the poller, tray, and widget server; `Program.cs` keeps one instance; `MainWindow.xaml` has the title bar and the navigation; `Pages/UsagePage` is the dashboard.
