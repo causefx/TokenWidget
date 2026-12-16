@@ -39,6 +39,30 @@ public sealed class UsageStore : IDisposable
         );
         CREATE INDEX samples_fetched_at ON samples(fetched_at);
         """,
+        // Claude Code's answers from its session logs (Activity/TranscriptScanner), token counts only,
+        // and how far each log has been read, so a restart reads only what is new.
+        """
+        CREATE TABLE token_events (
+            key TEXT PRIMARY KEY,
+            at INTEGER NOT NULL,
+            session TEXT NOT NULL,
+            project TEXT NOT NULL,
+            model TEXT NOT NULL,
+            input INTEGER NOT NULL,
+            output INTEGER NOT NULL,
+            cache_read INTEGER NOT NULL,
+            write_5m INTEGER NOT NULL,
+            write_1h INTEGER NOT NULL,
+            web_searches INTEGER NOT NULL
+        );
+        CREATE INDEX token_events_at ON token_events(at);
+        CREATE TABLE transcript_files (
+            path TEXT PRIMARY KEY,
+            offset INTEGER NOT NULL,
+            length INTEGER NOT NULL,
+            modified INTEGER NOT NULL
+        );
+        """,
     ];
 
     private void Migrate()
@@ -89,6 +113,100 @@ public sealed class UsageStore : IDisposable
             var list = new List<UsageSample>();
             while (reader.Read()) list.Add(new UsageSample(Parse(reader.GetString(0)), reader.GetString(1)));
             return list;
+        }
+    }
+
+    /// How long Claude Code's answers are kept: a year and a week, for the 52-week chart. Claude Code
+    /// deletes its own logs after 30 days, so this is the only copy of the older ones.
+    public static readonly TimeSpan ActivityRetention = TimeSpan.FromDays(372);
+
+    /// Saves answers; one already saved (same key) is replaced, since a log repeats each answer.
+    public void AddTokenEvents(IReadOnlyCollection<Activity.TokenEvent> events)
+    {
+        if (events.Count == 0) return;
+        lock (_lock)
+        {
+            using var tx = _db.BeginTransaction();
+            using var cmd = _db.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT OR REPLACE INTO token_events (key, at, session, project, model, input, output, cache_read, write_5m, write_1h, web_searches)
+                VALUES ($key, $at, $session, $project, $model, $input, $output, $read, $w5, $w1, $web);
+                """;
+            var p = new[] { "$key", "$at", "$session", "$project", "$model", "$input", "$output", "$read", "$w5", "$w1", "$web" }
+                .Select(n => cmd.Parameters.AddWithValue(n, DBNull.Value)).ToArray();
+            foreach (var e in events)
+            {
+                p[0].Value = e.Key; p[1].Value = e.At.ToUnixTimeMilliseconds(); p[2].Value = e.Session; p[3].Value = e.Project;
+                p[4].Value = e.Model; p[5].Value = e.Input; p[6].Value = e.Output; p[7].Value = e.CacheRead;
+                p[8].Value = e.CacheWrite5m; p[9].Value = e.CacheWrite1h; p[10].Value = e.WebSearches;
+                cmd.ExecuteNonQuery();
+            }
+            using var trim = _db.CreateCommand();
+            trim.Transaction = tx;
+            trim.CommandText = "DELETE FROM token_events WHERE at < $cutoff;";
+            trim.Parameters.AddWithValue("$cutoff", (DateTimeOffset.UtcNow - ActivityRetention).ToUnixTimeMilliseconds());
+            trim.ExecuteNonQuery();
+            tx.Commit();
+        }
+    }
+
+    /// Answers since a date, oldest first.
+    public List<Activity.TokenEvent> TokenEventsSince(DateTimeOffset from)
+    {
+        lock (_lock)
+        {
+            using var cmd = _db.CreateCommand();
+            cmd.CommandText = """
+                SELECT key, at, session, project, model, input, output, cache_read, write_5m, write_1h, web_searches
+                FROM token_events WHERE at >= $from ORDER BY at;
+                """;
+            cmd.Parameters.AddWithValue("$from", from.ToUnixTimeMilliseconds());
+            using var r = cmd.ExecuteReader();
+            var list = new List<Activity.TokenEvent>();
+            while (r.Read())
+            {
+                list.Add(new Activity.TokenEvent(r.GetString(0), DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(1)), r.GetString(2), r.GetString(3),
+                    r.GetString(4), r.GetInt64(5), r.GetInt64(6), r.GetInt64(7), r.GetInt64(8), r.GetInt64(9), r.GetInt32(10)));
+            }
+            return list;
+        }
+    }
+
+    /// The oldest answer kept, if any.
+    public DateTimeOffset? FirstTokenEvent()
+    {
+        lock (_lock)
+        {
+            return Scalar("SELECT MIN(at) FROM token_events;") is long ms ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null;
+        }
+    }
+
+    /// How far each session log has been read: path -> (bytes read, length and modified time then).
+    public Dictionary<string, (long Offset, long Length, long Modified)> TranscriptFiles()
+    {
+        lock (_lock)
+        {
+            using var cmd = _db.CreateCommand();
+            cmd.CommandText = "SELECT path, offset, length, modified FROM transcript_files;";
+            using var r = cmd.ExecuteReader();
+            var map = new Dictionary<string, (long, long, long)>(StringComparer.OrdinalIgnoreCase);
+            while (r.Read()) map[r.GetString(0)] = (r.GetInt64(1), r.GetInt64(2), r.GetInt64(3));
+            return map;
+        }
+    }
+
+    public void SetTranscriptFile(string path, long offset, long length, long modified)
+    {
+        lock (_lock)
+        {
+            using var cmd = _db.CreateCommand();
+            cmd.CommandText = "INSERT OR REPLACE INTO transcript_files (path, offset, length, modified) VALUES ($p, $o, $l, $m);";
+            cmd.Parameters.AddWithValue("$p", path);
+            cmd.Parameters.AddWithValue("$o", offset);
+            cmd.Parameters.AddWithValue("$l", length);
+            cmd.Parameters.AddWithValue("$m", modified);
+            cmd.ExecuteNonQuery();
         }
     }
 
