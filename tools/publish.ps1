@@ -44,6 +44,10 @@ $warnings = $output | Where-Object { $_ -match ': (error|warning) ' } | ForEach-
 $warnings
 if ($code -ne 0) { Write-Output 'publish failed'; exit 1 }
 if ($Aot -and ($warnings | Where-Object { $_ -match 'warning IL[23]\d{3}' })) { Write-Output 'publish has trim or AOT warnings: fix them before shipping'; exit 1 }
+# Debug symbols (76 MB for NativeAOT) stay out of what people download, next to it for crash reports.
+$symbols = "$out-symbols"
+Remove-Item $symbols -Recurse -Force -ErrorAction SilentlyContinue
+Get-ChildItem $out -Filter *.pdb | ForEach-Object { New-Item -ItemType Directory -Force $symbols | Out-Null; Move-Item $_.FullName $symbols -Force }
 if (-not (Test-Path "$out\$name.pri")) { Write-Output "publish is missing $name.pri: the app would not start"; exit 1 }
 & "$PSScriptRoot\stage-widget-package.ps1" -Out (Join-Path $out 'WidgetPackage') -App $out
 if ($LASTEXITCODE) { Write-Output 'staging the widget package failed'; exit 1 }

@@ -15,6 +15,9 @@
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>false</SelfContained>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Trim and AOT analysis in every build, so code that would break a trimmed or NativeAOT
+         release shows up as a warning right away. -->
+    <IsAotCompatible>true</IsAotCompatible>
     <!-- Program.cs is the entry point: one instance per database (AppInstance). -->
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
@@ -35,6 +38,25 @@
     <PackageReference Include="CommunityToolkit.WinUI.Controls.SettingsControls" Version="8.2.251219" />
     <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>
+
+  <!-- Lightweight: the Windows App SDK package brings every component, and self-contained mode copies
+       them all into the app folder. TokenWidget uses WinUI, app lifecycle, windowing, and widgets;
+       these it never calls (AI, ML with onnxruntime and DirectML, search, DWriteCore) would add about
+       50 MB. ExcludeAssets drops their files, projections, and build steps. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK.AI" Version="2.6.4" ExcludeAssets="all" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.ML" Version="2.6.4" ExcludeAssets="all" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Windows.AI.MachineLearning" Version="2.4.89" ExcludeAssets="all" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Search" Version="2.6.4" ExcludeAssets="all" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.DWrite" Version="2.6.4" ExcludeAssets="all" PrivateAssets="all" />
+  </ItemGroup>
+
+  <!-- The app is in English: keep Windows' own control strings in English only, not 90 languages. -->
+  <Target Name="KeepEnglishWindowsAppSDKStrings" AfterTargets="AddMicrosoftWindowsAppSDKPayloadFilesFromComponents">
+    <ItemGroup>
+      <None Remove="@(None)" Condition="'%(None.Extension)' == '.mui' and !$([System.String]::Copy('%(None.Link)').StartsWith('en-us', System.StringComparison.OrdinalIgnoreCase))" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <ProjectReference Include="..\TokenWidget.Core\TokenWidget.Core.csproj" />

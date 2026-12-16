@@ -24,7 +24,9 @@ if (-not (Get-Command vpk -ErrorAction SilentlyContinue)) { Write-Output 'vpk is
 if (-not $Token -and $Upload) { $Token = (& gh auth token 2>$null) }
 if ($Upload -and -not $Token) { Write-Output 'uploading needs a GitHub token: gh auth login, or -Token'; exit 1 }
 
-$publish = @{ Version = $Version; Out = $app }
+# NativeAOT: about 75 MB installed instead of 237, starts faster, no JIT. Needs the MSVC linker
+# (GitHub's windows-latest runner has it).
+$publish = @{ Version = $Version; Out = $app; Aot = $true }
 if ($SkipSelfTest) { $publish.SkipSelfTest = $true }
 & "$PSScriptRoot\publish.ps1" @publish
 if ($LASTEXITCODE) { Write-Output 'publish failed'; exit 1 }

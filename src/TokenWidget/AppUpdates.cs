@@ -46,7 +46,8 @@ public static class AppUpdates
         if (App.IsTestRun && string.IsNullOrEmpty(LocalSource)) { Status = "Updates are off in test runs."; return; }
         try
         {
-            IUpdateSource source = string.IsNullOrEmpty(LocalSource)
+            // APP_UPDATE_SOURCE=github checks the real releases from a test run, to test the GitHub feed.
+            IUpdateSource source = string.IsNullOrEmpty(LocalSource) || LocalSource == "github"
                 ? new GithubSource(RepoUrl, accessToken: null, prerelease: false)
                 : new SimpleFileSource(new DirectoryInfo(LocalSource));
             _manager = new UpdateManager(source);
@@ -86,6 +87,7 @@ public static class AppUpdates
             if (update is null)
             {
                 Set($"Up to date. Checked {DateTime.Now:t}.");
+                AgentLog.Line($"UPDATE checked: {CurrentVersion} is the newest");
                 return;
             }
             var version = update.TargetFullRelease.Version;

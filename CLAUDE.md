@@ -17,7 +17,7 @@ the tray, and a Widgets board widget. Local SQLite database of fetched answers, 
 - The board only lists providers with package identity. `Package/AppxManifest.xml` is a sparse package pointing at the installed exe; `tools/register-widget.ps1` stages and registers it (needs Developer Mode). `-Unregister` removes it.
 - `Widgets/UsageWidgetProvider.cs` is the COM class (CLSID in the manifest and in `ClassId` must match); `WidgetServer` registers it at launch when the process has identity. The board starts `TokenWidget.exe -RegisterProcessAsComServer` when the app is not running: that start stays in the tray.
 - COM ignores the class registered by a copy it did not start (activation fails with `0x80080005`, "Error adding your widget"). So when the board starts a copy while one runs, `Program.Main` hands over: the running copy quits and the board's copy takes its place. Keep that handover in the single-instance code.
-- Test the COM path without the board: `Invoke-CommandInDesktopPackage` runs a process in the package context, where `CoCreateInstance` of the CLSID with the `IWidgetProvider` IID must return 0. From outside the package only `IUnknown` works.
+- Test the COM path without the board: `tools/check-widget-com.ps1` (after `build.ps1` and `register-widget.ps1`) runs a process in the package context with `Invoke-CommandInDesktopPackage`, where `CoCreateInstance` of the CLSID with the `IWidgetProvider` IID must return 0. From outside the package only `IUnknown` works. Run it after touching `WidgetServer`.
 - Cards are built whole in `WidgetCards.cs` (Adaptive Cards 1.5, no `${}` binding); bars are PNG data URIs from `BarImage.cs`.
 - `build.ps1` keeps `%LOCALAPPDATA%\Programs\TokenWidget\Package` (robocopy /XD), so a rebuild keeps the widget registered. Re-run `register-widget.ps1` after changing the package manifest.
 
@@ -34,8 +34,10 @@ the tray, and a Widgets board widget. Local SQLite database of fetched answers, 
 - People install with Velopack's `Setup.exe` from GitHub Releases; installed copies update from there (`AppUpdates.cs`: check a minute after start and every 6 h, download in the background, "Restart to update" in Settings and the tray). `VelopackApp.Build().Run()` is the first line of `Program.Main`, before the single-instance check: its install and uninstall hooks must never be redirected to a running copy.
 - Release: `git tag v1.2.3; git push origin v1.2.3` runs `.github/workflows/release.yml` (unit tests, `tools/release.ps1 -Upload`). Locally `tools/release.ps1 -Version 1.2.3` packs into `%LOCALAPPDATA%\Dev\TokenWidget\release\packages`. Run `tools/selftest.ps1` before tagging: CI skips the self-test because it opens a window.
 - The pack id is `TokenWidget.App`, never `TokenWidget`: Velopack installs to and on uninstall deletes `%LOCALAPPDATA%\<pack id>`, and `%LOCALAPPDATA%\TokenWidget` holds the user's data. Never change the pack id after a release.
-- Releases are self-contained, not NativeAOT: the widget's COM registration (`WidgetServer.CoRegisterClassObject` with built-in COM marshalling) and `JsonArray.Add<T>` in `WidgetCards` warn under AOT.
+- Releases are NativeAOT (`release.ps1` publishes with `-Aot`): Setup.exe is about 39 MB and the app folder about 75 MB, against 109 MB and 237 MB self-contained. Keep it that way: `IsAotCompatible` makes every build warn about trim and AOT problems, so fix them (no reflection JSON, no built-in COM marshalling: the widget factory uses `GeneratedComInterface`/`GeneratedComClass`, card JSON adds `JsonNode`s, never `JsonArray.Add<T>`).
+- Lightweight: the csproj drops the Windows App SDK components the app never calls (AI, ML with onnxruntime and DirectML, Search, DWriteCore) and every language but English. Before using a new Windows App SDK API, check its component is not in that list. Debug symbols go to `<publish folder>-symbols`, not into the release.
 - Releases are unsigned (SmartScreen warns). The widget needs package identity: a release carries the sparse package in `WidgetPackage\` (`tools/stage-widget-package.ps1`), and Settings > Widgets board registers it from the data folder in Developer Mode (`Widgets/WidgetSetup.cs`). Signing would let it register without Developer Mode.
+- `APP_UPDATE_SOURCE=github` checks the real GitHub releases from a test run (the log says `UPDATE checked`).
 - Test the whole loop without GitHub: pack two versions with `RELEASE_DIR` set, install the older `Setup.exe --silent` with `APP_STORE` (a %TEMP% file), `APP_UPDATE_SOURCE=<packages folder>` and `APP_UPDATE_APPLY=1` in the environment, start it, and it updates itself. `Update.exe --uninstall --silent` removes it.
 
 ## Layout
@@ -63,7 +65,7 @@ the tray, and a Widgets board widget. Local SQLite database of fetched answers, 
 - Snapshot scenarios: `APP_SEED=1` (Pro), `max-models`, `ultra`, `empty` (see `SeedData.cs`).
 - Then check the grid: `tools/grid-lint.ps1` and `tools/check-layout.ps1`. Both print PASS.
 - A change is done when the build has no errors or warnings, the grid checks pass, and you looked at the light and dark snapshots.
-- A build for other PCs: `tools/publish.ps1` (self-contained) or `tools/publish.ps1 -Aot` (NativeAOT, starts about 2.5x faster). It fails on trim warnings and runs the self-test on the result. JSON goes through `AppJson` (source generated), never reflection.
+- A build for other PCs: `tools/publish.ps1 -Aot` (NativeAOT, what releases ship) or `tools/publish.ps1` (self-contained JIT, no C++ linker needed). It fails on trim warnings and runs the self-test on the result. JSON goes through `AppJson` (source generated), never reflection.
 
 ## Design rules
 

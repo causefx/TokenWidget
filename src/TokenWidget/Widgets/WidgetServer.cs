@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
 using Microsoft.Windows.Widgets.Providers;
 using WinRT;
 
@@ -25,16 +26,20 @@ public static partial class WidgetServer
     }
 
     private static uint _cookie;
-    private static Factory? _factory;
+    private static nint _factoryUnknown;
+
+    /// Source-generated COM (no reflection), so the factory works in a trimmed or NativeAOT build.
+    private static readonly StrategyBasedComWrappers ComWrappers = new();
 
     public static UsageWidgetProvider? Provider { get; private set; }
 
     public static bool Register(UsageWidgetProvider provider)
     {
         Provider = provider;
-        _factory = new Factory(provider);
         var clsid = Guid.Parse(UsageWidgetProvider.ClassId);
-        var hr = CoRegisterClassObject(clsid, _factory, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE, out _cookie);
+        // Holds a reference for as long as the process serves the class; COM adds its own.
+        _factoryUnknown = ComWrappers.GetOrCreateComInterfaceForObject(new Factory(provider), CreateComInterfaceFlags.None);
+        var hr = CoRegisterClassObject(in clsid, _factoryUnknown, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE, out _cookie);
         if (hr != 0) AgentLog.Line($"WIDGET CoRegisterClassObject failed 0x{hr:X8}");
         return hr == 0;
     }
@@ -43,24 +48,25 @@ public static partial class WidgetServer
     {
         if (_cookie != 0) CoRevokeClassObject(_cookie);
         _cookie = 0;
+        if (_factoryUnknown != 0) Marshal.Release(_factoryUnknown);
+        _factoryUnknown = 0;
     }
 
     private const uint CLSCTX_LOCAL_SERVER = 0x4, REGCLS_MULTIPLEUSE = 0x1;
     private const int E_NOINTERFACE = unchecked((int)0x80004002), CLASS_E_NOAGGREGATION = unchecked((int)0x80040110);
 
-    [ComImport]
+    [GeneratedComInterface]
     [Guid("00000001-0000-0000-C000-000000000046")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IClassFactory
+    internal partial interface IClassFactory
     {
-        [PreserveSig] int CreateInstance(nint outer, ref Guid iid, out nint result);
+        [PreserveSig] int CreateInstance(nint outer, in Guid iid, out nint result);
         [PreserveSig] int LockServer([MarshalAs(UnmanagedType.Bool)] bool doLock);
     }
 
-    [ComVisible(true)]
-    private sealed class Factory(UsageWidgetProvider provider) : IClassFactory
+    [GeneratedComClass]
+    internal sealed partial class Factory(UsageWidgetProvider provider) : IClassFactory
     {
-        public int CreateInstance(nint outer, ref Guid iid, out nint result)
+        public int CreateInstance(nint outer, in Guid iid, out nint result)
         {
             result = 0;
             if (outer != 0) return CLASS_E_NOAGGREGATION;
@@ -78,14 +84,11 @@ public static partial class WidgetServer
         public int LockServer(bool doLock) => 0;
     }
 
-#pragma warning disable SYSLIB1054 // Built-in COM marshals the factory; LibraryImport cannot.
-    [DllImport("ole32.dll")]
-    private static extern int CoRegisterClassObject([MarshalAs(UnmanagedType.LPStruct)] Guid clsid,
-        [MarshalAs(UnmanagedType.IUnknown)] object unknown, uint context, uint flags, out uint cookie);
+    [LibraryImport("ole32.dll")]
+    private static partial int CoRegisterClassObject(in Guid clsid, nint unknown, uint context, uint flags, out uint cookie);
 
-    [DllImport("ole32.dll")]
-    private static extern int CoRevokeClassObject(uint cookie);
-#pragma warning restore SYSLIB1054
+    [LibraryImport("ole32.dll")]
+    private static partial int CoRevokeClassObject(uint cookie);
 
     [LibraryImport("kernel32.dll")]
     private static unsafe partial int GetCurrentPackageFullName(ref uint length, char* name);

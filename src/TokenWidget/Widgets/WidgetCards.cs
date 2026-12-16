@@ -59,39 +59,36 @@ public static class WidgetCards
         return Card(body, withActions: size == CardSize.Large, state);
     }
 
-    private static JsonObject Header(UsageState state, DateTimeOffset now)
+    private static JsonNode Header(UsageState state, DateTimeOffset now)
     {
         var updated = state.FetchedAt is { } at ? $"Updated {AppModel.Ago(now - at)}" : "";
         var right = string.Join(" · ", new[] { AppModel.PlanName(state.Plan), updated }.Where(s => !string.IsNullOrEmpty(s)));
         return new JsonObject
         {
             ["type"] = "ColumnSet",
-            ["columns"] = new JsonArray
-            {
+            ["columns"] = new JsonArray(
                 Column("stretch", Text("Claude usage", weight: "Bolder")),
-                Column("auto", Text(right, subtle: true, size: "Small")),
-            },
+                Column("auto", Text(right, subtle: true, size: "Small"))
+            ),
         };
     }
 
     /// "Session ............ 42%", the bar, then "Resets in 1h25 · On track".
-    private static JsonObject MetricBlock(UsageMetric metric, CardSize size, DateTimeOffset now, bool first)
+    private static JsonNode MetricBlock(UsageMetric metric, CardSize size, DateTimeOffset now, bool first)
     {
         var pacing = metric.Pacing(now);
-        var items = new JsonArray
-        {
+        var items = new JsonArray(
             new JsonObject
             {
                 ["type"] = "ColumnSet",
-                ["columns"] = new JsonArray
-                {
+                ["columns"] = new JsonArray(
                     Column("stretch", Text(metric.Title, weight: "Bolder", size: size == CardSize.Small ? "Small" : "Default")),
                     Column("auto", Text($"{metric.Percent}%", weight: "Bolder", size: size == CardSize.Small ? "Medium" : "Large",
-                        color: UsageColors.Of(metric) switch { Severity.Critical => "Attention", Severity.Warning => "Warning", _ => "Default" })),
-                },
+                        color: UsageColors.Of(metric) switch { Severity.Critical => "Attention", Severity.Warning => "Warning", _ => "Default" }))
+                ),
             },
-            Image(BarImage.DataUri(metric.Fill, ColorFor(metric.Percent))),
-        };
+            Image(BarImage.DataUri(metric.Fill, ColorFor(metric.Percent)))
+        );
 
         var reset = size == CardSize.Small
             ? metric.ShortReset(now) is { Length: > 0 } r ? $"Resets in {r}" : ""
@@ -107,23 +104,21 @@ public static class WidgetCards
         };
     }
 
-    private static JsonObject CompactRow(UsageMetric metric, DateTimeOffset now) =>
+    private static JsonNode CompactRow(UsageMetric metric, DateTimeOffset now) =>
         Row($"{metric.Title} (week)", $"{metric.Percent}%", BarImage.DataUri(metric.Fill, ColorFor(metric.Percent)));
 
-    private static JsonObject Row(string title, string value, string? bar)
+    private static JsonNode Row(string title, string value, string? bar)
     {
-        var items = new JsonArray
-        {
+        var items = new JsonArray(
             new JsonObject
             {
                 ["type"] = "ColumnSet",
-                ["columns"] = new JsonArray
-                {
+                ["columns"] = new JsonArray(
                     Column("stretch", Text(title, size: "Small")),
-                    Column("auto", Text(value, size: "Small", weight: "Bolder")),
-                },
-            },
-        };
+                    Column("auto", Text(value, size: "Small", weight: "Bolder"))
+                ),
+            }
+        );
         if (bar is not null) items.Add(Image(bar));
         return new JsonObject { ["type"] = "Container", ["spacing"] = "Medium", ["items"] = items };
     }
@@ -153,24 +148,23 @@ public static class WidgetCards
         };
         if (withActions)
         {
-            card["actions"] = new JsonArray
-            {
+            card["actions"] = new JsonArray(
                 new JsonObject { ["type"] = "Action.Execute", ["title"] = state.IsRefreshing ? "Checking…" : "Refresh", ["verb"] = RefreshVerb },
-                new JsonObject { ["type"] = "Action.Execute", ["title"] = "Open TokenWidget", ["verb"] = OpenVerb },
-            };
+                new JsonObject { ["type"] = "Action.Execute", ["title"] = "Open TokenWidget", ["verb"] = OpenVerb }
+            );
         }
         return card.ToJsonString();
     }
 
-    private static JsonObject Column(string width, JsonObject item) => new()
+    private static JsonNode Column(string width, JsonNode item) => new JsonObject
     {
         ["type"] = "Column",
         ["width"] = width,
         ["verticalContentAlignment"] = "Center",
-        ["items"] = new JsonArray { item },
+        ["items"] = new JsonArray(item),
     };
 
-    private static JsonObject Image(string uri) => new()
+    private static JsonNode Image(string uri) => new JsonObject
     {
         ["type"] = "Image",
         ["url"] = uri,
@@ -179,7 +173,7 @@ public static class WidgetCards
         ["altText"] = "",
     };
 
-    private static JsonObject Text(string text, string? weight = null, string? size = null, bool subtle = false,
+    private static JsonNode Text(string text, string? weight = null, string? size = null, bool subtle = false,
         bool wrap = false, string? color = null, string? spacing = null)
     {
         var t = new JsonObject { ["type"] = "TextBlock", ["text"] = text, ["wrap"] = wrap };
