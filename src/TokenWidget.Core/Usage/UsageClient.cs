@@ -1,0 +1,61 @@
+using System.Net;
+using System.Text.Json;
+
+namespace TokenWidget.Core.Usage;
+
+public enum UsageErrorKind { NoCredentials, TokenExpired, RateLimited, Http, Network, InvalidResponse }
+
+public sealed class UsageException(UsageErrorKind kind, string message, TimeSpan? retryAfter = null, int? statusCode = null)
+    : Exception(message)
+{
+    public UsageErrorKind Kind { get; } = kind;
+    public TimeSpan? RetryAfter { get; } = retryAfter;
+    public int? StatusCode { get; } = statusCode;
+}
+
+/// The one call the app makes: GET api.anthropic.com/api/oauth/usage with the Claude Code token.
+/// Read only: it never sends messages, reads conversations, or changes the account.
+public sealed class UsageClient(HttpClient http, string claudeCodeVersion = "0.0.0")
+{
+    public static readonly Uri UsageUri = new("https://api.anthropic.com/api/oauth/usage");
+
+    /// Returns the raw JSON (kept as the offline cache) and its decoded form.
+    public async Task<(string Json, UsageResponse Usage)> FetchAsync(string token, CancellationToken cancel = default)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, UsageUri);
+        request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {token}");
+        request.Headers.TryAddWithoutValidation("anthropic-beta", "oauth-2025-04-20");
+        request.Headers.TryAddWithoutValidation("User-Agent", $"claude-code/{claudeCodeVersion}");
+
+        HttpResponseMessage response;
+        try { response = await http.SendAsync(request, cancel).ConfigureAwait(false); }
+        catch (HttpRequestException e) { throw new UsageException(UsageErrorKind.Network, e.Message); }
+        catch (TaskCanceledException) when (!cancel.IsCancellationRequested) { throw new UsageException(UsageErrorKind.Network, "The request timed out."); }
+
+        using (response)
+        {
+            var status = (int)response.StatusCode;
+            switch (response.StatusCode)
+            {
+                case HttpStatusCode.OK:
+                    var json = await response.Content.ReadAsStringAsync(cancel).ConfigureAwait(false);
+                    try { return (json, UsageParser.Parse(json)); }
+                    catch (JsonException) { throw new UsageException(UsageErrorKind.InvalidResponse, "The usage answer could not be read.", statusCode: status); }
+                case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden:
+                    throw new UsageException(UsageErrorKind.TokenExpired, "The Claude Code sign-in has expired.", statusCode: status);
+                case HttpStatusCode.TooManyRequests:
+                    throw new UsageException(UsageErrorKind.RateLimited, "Anthropic asked to slow down.", RetryAfterOf(response), status);
+                default:
+                    throw new UsageException(UsageErrorKind.Http, $"Anthropic answered HTTP {status}.", statusCode: status);
+            }
+        }
+    }
+
+    private static TimeSpan? RetryAfterOf(HttpResponseMessage response)
+    {
+        var header = response.Headers.RetryAfter;
+        if (header?.Delta is { } delta && delta > TimeSpan.Zero) return delta;
+        if (header?.Date is { } date && date > DateTimeOffset.UtcNow) return date - DateTimeOffset.UtcNow;
+        return null;
+    }
+}
