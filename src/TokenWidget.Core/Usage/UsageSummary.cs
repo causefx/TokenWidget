@@ -2,6 +2,22 @@ namespace TokenWidget.Core.Usage;
 
 public enum Severity { Normal, Warning, Critical }
 
+/// Where a bar turns the warning color, then the critical one. 60 and 85, like TokenEater; people change them in Settings.
+public readonly record struct UsageThresholds(int Warning, int Critical)
+{
+    public static readonly UsageThresholds Default = new(60, 85);
+
+    /// Both between 1 and 100, the warning level below the critical one.
+    public UsageThresholds Valid()
+    {
+        var critical = Math.Clamp(Critical, 2, 100);
+        return new(Math.Clamp(Warning, 1, critical - 1), critical);
+    }
+
+    public Severity Of(double percent) =>
+        percent >= Critical ? Usage.Severity.Critical : percent >= Warning ? Usage.Severity.Warning : Usage.Severity.Normal;
+}
+
 /// One usage window ready to show: "Session · 42 % · Resets in 1h25 · On track".
 public sealed record UsageMetric(string Id, string Title, string Caption, UsageBucket Bucket, TimeSpan Window)
 {
@@ -10,8 +26,9 @@ public sealed record UsageMetric(string Id, string Title, string Caption, UsageB
     /// Bars and rings stop at 100 even when the API says 104.
     public double Fill => Math.Clamp(Bucket.Utilization, 0, 100);
 
-    public Severity Severity(int warning = 60, int critical = 85) =>
-        Percent >= critical ? Usage.Severity.Critical : Percent >= warning ? Usage.Severity.Warning : Usage.Severity.Normal;
+    public Severity Severity(UsageThresholds thresholds) => thresholds.Of(Percent);
+
+    public Severity Severity() => Severity(UsageThresholds.Default);
 
     public PacingResult? Pacing(DateTimeOffset now, double margin = 10) => Usage.Pacing.Calculate(Bucket, Window, now, margin);
 

@@ -58,6 +58,7 @@ the tray, and a Widgets board widget. Local SQLite database of fetched answers, 
 ## Design rules
 
 - Use WinUI's controls and theme resources. Only the accent is custom: `UI/Theme.cs` (`Theme.DefaultId` follows the Windows accent). People change it, and the app theme, in Settings.
+- Usage colors are the other custom colors: `UI/UsageColors.cs`. Rings and bars use `UsageNormalBrush`, `UsageWarningBrush`, `UsageCriticalBrush` (App.xaml), never the system caution or critical brushes directly. The "Windows" preset is those system brushes; other presets replace them per theme, shaded to 3:1 against the surface, and high contrast keeps the system colors. Severity always comes from `UsageColors.Of`, so the levels in Settings reach the window, the tray, the taskbar, and the widget alike. `APP_COLORS=<id>` (`tools/snap.ps1 -Colors neon`) snapshots another preset.
 - Colors come from theme brushes: `TextFillColorPrimaryBrush`, `TextFillColorSecondaryBrush`, `CardBackgroundFillColorDefaultBrush`, `AccentFillColorDefaultBrush`, `AccentTextFillColorPrimaryBrush`. Never a hex color, a fixed gray, or white for text.
 - Spacing comes from `UI/Space.xaml` (`SpaceSm`, `SpaceLg`, `PageMargin`) in XAML and `Space` in code, on a 4 epx grid. Mark custom pages and cards with `ui:GridArea` and `ui:GridProbe`.
 - The window: Mica backdrop, the `TitleBar` control with the pane toggle, a left `NavigationView` with Settings at the bottom. Pages open with a title in `TitleTextBlockStyle` and their commands in a `CommandBar` on the right.

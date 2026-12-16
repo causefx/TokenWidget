@@ -235,3 +235,31 @@ public class PollerTests : IDisposable
         foreach (var suffix in new[] { "", "-wal", "-shm" }) File.Delete(_path + suffix);
     }
 }
+
+public class ThresholdTests
+{
+    [Theory]
+    [InlineData(59, Severity.Normal)]
+    [InlineData(60, Severity.Warning)]
+    [InlineData(84, Severity.Warning)]
+    [InlineData(85, Severity.Critical)]
+    [InlineData(104, Severity.Critical)]
+    public void DefaultsAreSixtyAndEightyFive(double percent, Severity expected) =>
+        Assert.Equal(expected, UsageThresholds.Default.Of(percent));
+
+    [Fact]
+    public void LowerLevelsWarnSooner()
+    {
+        var t = new UsageThresholds(40, 70);
+        Assert.Equal(Severity.Warning, t.Of(42));
+        Assert.Equal(Severity.Critical, t.Of(70));
+    }
+
+    [Theory]
+    [InlineData(90, 80, 79, 80)]
+    [InlineData(0, 0, 1, 2)]
+    [InlineData(50, 150, 50, 100)]
+    [InlineData(100, 100, 99, 100)]
+    public void InvalidLevelsAreFixed(int warning, int critical, int validWarning, int validCritical) =>
+        Assert.Equal(new UsageThresholds(validWarning, validCritical), new UsageThresholds(warning, critical).Valid());
+}

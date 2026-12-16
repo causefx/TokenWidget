@@ -9,7 +9,7 @@ namespace TokenWidget;
 ///   $env:APP_STORE="$env:TEMP\test.db"; $env:APP_SNAPSHOT="$env:TEMP\shots"; TokenWidget.exe
 /// writes <page>-light.png and <page>-dark.png for every SidebarPage and for Settings, then quits.
 /// Each PNG gets a <page>-<mode>-layout.json with the grid probes (tools/check-layout.ps1).
-/// APP_SNAPSHOT_PAGES=all,settings limits the pages. APP_ACCENT=<id> shows another accent.
+/// APP_SNAPSHOT_PAGES=all,settings limits the pages. APP_ACCENT=<id> shows another accent, APP_COLORS=<id> other usage colors.
 public static class Snapshot
 {
     public static async Task RunIfRequestedAsync(MainWindow window, AppModel model)
@@ -40,6 +40,16 @@ public static class Snapshot
                 window.DrawGridOverlay();
                 await Task.Delay(100);
                 await CaptureAsync(window, Path.Combine(dir, $"{page}-{mode}.png"));
+                // Settings runs past the window: the usage colors again, opened and scrolled into view.
+                if (page == "settings" && SelfTest.Find<CommunityToolkit.WinUI.Controls.SettingsExpander>(window.RootElement)
+                        .FirstOrDefault(x => x.Name == "ColorsExpander") is { } colors)
+                {
+                    colors.IsExpanded = true;
+                    await Task.Delay(400);
+                    colors.StartBringIntoView(new Microsoft.UI.Xaml.BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0 });
+                    await Task.Delay(400);
+                    await CaptureAsync(window, Path.Combine(dir, $"settings-colors-{mode}.png"));
+                }
             }
         }
         if (only is null || only.Contains("taskbar"))
@@ -55,7 +65,8 @@ public static class Snapshot
     /// again at 4x, then the label on a horizontal and a vertical taskbar at 100 % and 150 %.
     private static void WriteTaskbarSheet(AppModel model, bool dark, string path)
     {
-        var palette = new TaskbarPalette(dark, dark ? 0xFF99C9FFu : 0xFF005FB8u);
+        // A fixed accent keeps "Windows" sheets comparable from PC to PC.
+        var palette = UsageColors.IsWindows ? new TaskbarPalette(dark, dark ? 0xFF99C9FFu : 0xFF005FB8u) : TaskbarPalette.For(dark, UsageColors.Current);
         var bar = dark ? 0xFF1C1C1Cu : 0xFFEEEEEEu;
         using var sheet = new PixelCanvas(720, 520);
         sheet.Clear(dark ? 0xFF2B2B2Bu : 0xFFF9F9F9u);

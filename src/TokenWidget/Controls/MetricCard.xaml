@@ -6,6 +6,7 @@
 
     <!-- A hero card: a ring with the percentage, the window's name, when it resets, and the pacing chip.
          Colors come from visual states with theme brushes, so they follow light, dark, and high contrast.
+         The ring uses the Usage*Brush resources: Settings > Usage colors (UI/UsageColors.cs).
          The states live on the root element: VisualStateManager.GoToState only looks there. -->
     <Border
         x:Name="Card"
@@ -19,12 +20,12 @@
                 <VisualState x:Name="Normal" />
                 <VisualState x:Name="Warning">
                     <VisualState.Setters>
-                        <Setter Target="Ring.Foreground" Value="{ThemeResource SystemFillColorCautionBrush}" />
+                        <Setter Target="Ring.Foreground" Value="{ThemeResource UsageWarningBrush}" />
                     </VisualState.Setters>
                 </VisualState>
                 <VisualState x:Name="Critical">
                     <VisualState.Setters>
-                        <Setter Target="Ring.Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
+                        <Setter Target="Ring.Foreground" Value="{ThemeResource UsageCriticalBrush}" />
                     </VisualState.Setters>
                 </VisualState>
             </VisualStateGroup>
@@ -73,7 +74,7 @@
                     Width="{StaticResource RingSize}"
                     Height="{StaticResource RingSize}"
                     Background="{ThemeResource ControlStrongFillColorDisabledBrush}"
-                    Foreground="{ThemeResource AccentFillColorDefaultBrush}"
+                    Foreground="{ThemeResource UsageNormalBrush}"
                     IsIndeterminate="False"
                     Maximum="100" />
                 <TextBlock

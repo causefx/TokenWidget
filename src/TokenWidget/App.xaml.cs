@@ -20,6 +20,7 @@ namespace TokenWidget;
 //   APP_SEED=<scenario> ...                 pro (default), ultra, max-models, empty
 //   TokenWidget.exe --selftest              run the self-test on a %TEMP% store, exit 0 or 1 (tools/selftest.ps1)
 //   APP_ACCENT=<id> TokenWidget.exe         run with another accent from Theme.All (UI/Theme.cs)
+//   APP_COLORS=<id> TokenWidget.exe         run with other usage colors from UsageColors.Presets (UI/UsageColors.cs)
 //   APP_GRID=1 TokenWidget.exe              draw the 8 epx grid and the layout probes over the window
 public partial class App : Application
 {
@@ -45,6 +46,7 @@ public partial class App : Application
         // The accent must be in the resources before the first control loads.
         // Not in the constructor: Application.Current.Resources throws E_UNEXPECTED there.
         Theme.ApplyAccent(Environment.GetEnvironmentVariable("APP_ACCENT") ?? Prefs.Current.Accent);
+        UsageColors.Apply();
 
         var store = new UsageStore(AppPaths.Store);
         SeedData.InsertIfRequested(store);
@@ -146,6 +148,16 @@ public partial class App : Application
         UpdateTaskbar();
     }
 
+    /// New usage colors or levels: the window's rings and bars, the tray icons, the taskbar label,
+    /// and the widgets on the board. UI thread.
+    public static void ApplyUsageColors()
+    {
+        UsageColors.Apply();
+        MainWindow.ReapplyAccent();
+        UpdateTaskbar();
+        WidgetServer.Provider?.UpdateAll();
+    }
+
     /// The numbers in the tray icons and on the taskbar label, in the taskbar's colors.
     /// Changes only when the usage, the theme, or the accent does. UI thread.
     public static void UpdateTaskbar()
@@ -157,7 +169,7 @@ public partial class App : Application
         nint Glyph(UsageMetric? m)
         {
             if (m is null) return 0;
-            using var art = TaskbarArt.TrayGlyph(m.Percent, m.Fill, m.Severity(), palette, size);
+            using var art = TaskbarArt.TrayGlyph(m.Percent, m.Fill, UsageColors.Of(m), palette, size);
             return art.ToIcon();
         }
         _tray.SetIcon(Glyph(Model.Summary?.Session));

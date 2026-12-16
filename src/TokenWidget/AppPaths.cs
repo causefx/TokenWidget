@@ -45,6 +45,13 @@ public sealed class Prefs
     public bool TaskbarLabel { get; set; } = true;
     /// A second tray icon with the week; the first one always shows the session.
     public bool WeekTrayIcon { get; set; } = true;
+    /// The usage colors: an id from UI/UsageColors.Presets, or "custom" for CustomColors.
+    public string UsageColors { get; set; } = UI.UsageColors.WindowsId;
+    /// Normal, warning, critical as "#RRGGBB", once the person picks their own.
+    public string[]? CustomColors { get; set; }
+    /// Where bars turn the warning color, then the critical one (percent).
+    public int WarningPercent { get; set; } = 60;
+    public int CriticalPercent { get; set; } = 85;
 
     private static Prefs? _current;
     public static Prefs Current => _current ??= Load();

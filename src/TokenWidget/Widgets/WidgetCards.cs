@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using TokenWidget.Core.Usage;
+using TokenWidget.UI;
 
 namespace TokenWidget.Widgets;
 
@@ -86,7 +87,7 @@ public static class WidgetCards
                 {
                     Column("stretch", Text(metric.Title, weight: "Bolder", size: size == CardSize.Small ? "Small" : "Default")),
                     Column("auto", Text($"{metric.Percent}%", weight: "Bolder", size: size == CardSize.Small ? "Medium" : "Large",
-                        color: metric.Severity() switch { Severity.Critical => "Attention", Severity.Warning => "Warning", _ => "Default" })),
+                        color: UsageColors.Of(metric) switch { Severity.Critical => "Attention", Severity.Warning => "Warning", _ => "Default" })),
                 },
             },
             Image(BarImage.DataUri(metric.Fill, ColorFor(metric.Percent))),
@@ -127,8 +128,17 @@ public static class WidgetCards
         return new JsonObject { ["type"] = "Container", ["spacing"] = "Medium", ["items"] = items };
     }
 
-    private static BarImage.Rgba ColorFor(int percent) =>
-        percent >= 85 ? BarImage.Red : percent >= 60 ? BarImage.Amber : BarImage.Blue;
+    /// The bar's color at the levels in Settings. The board can be light or dark and the card can't
+    /// tell which, so a preset's colors are moved toward the middle until they show on both.
+    /// The numbers stay in the board's own named colors: Adaptive Cards text takes no hex.
+    public static BarImage.Rgba ColorFor(double percent)
+    {
+        var severity = UsageColors.Of(percent);
+        var preset = UsageColors.Current;
+        if (preset.Dark is null) return severity switch { Severity.Critical => BarImage.Red, Severity.Warning => BarImage.Amber, _ => BarImage.Blue };
+        var rgb = UsageColors.Readable(UsageColors.Readable(preset.Dark[severity], UsageColors.BoardLight, 2), UsageColors.BoardDark, 2);
+        return new((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
+    }
 
     private static string Card(JsonArray body, bool withActions, UsageState state)
     {

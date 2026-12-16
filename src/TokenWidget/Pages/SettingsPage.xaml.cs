@@ -48,6 +48,12 @@ public sealed partial class SettingsPage : Page
         foreach (var minutes in Intervals) IntervalBox.Items.Add(new ComboBoxItem { Content = $"{minutes} minutes", Tag = minutes });
         IntervalBox.SelectedIndex = Math.Max(0, Array.IndexOf(Intervals, Prefs.Current.RefreshMinutes));
 
+        FillColorsBox();
+        foreach (var button in new[] { NormalButton, WarningButton, CriticalButton }) button.Click += OnPickColor;
+        ActualThemeChanged += (_, _) => FillColorsBox();
+        WarningBox.Value = UsageColors.Thresholds.Warning;
+        CriticalBox.Value = UsageColors.Thresholds.Critical;
+
         LabelSwitch.IsOn = Prefs.Current.TaskbarLabel;
         WeekIconSwitch.IsOn = Prefs.Current.WeekTrayIcon;
         LoginSwitch.IsOn = LoginItem.IsOn;
@@ -107,6 +113,108 @@ public sealed partial class SettingsPage : Page
         Theme.ApplyAccent(id);
         App.MainWindow.ReapplyAccent();
         App.UpdateTaskbar();
+    }
+
+    /// Each preset with its three colors as dots, as they show on this theme.
+    private void FillColorsBox()
+    {
+        var was = _loading;
+        _loading = true;
+        ColorsBox.Items.Clear();
+        var choices = UsageColors.Presets.ToList();
+        if (UsageColors.Custom is { } custom) choices.Add(new(UsageColors.CustomId, "Custom", custom));
+        foreach (var preset in choices)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Space.Xs };
+            foreach (var severity in new[] { Severity.Normal, Severity.Warning, Severity.Critical })
+            {
+                row.Children.Add(new Ellipse
+                {
+                    Width = Space.Md,
+                    Height = Space.Md,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Fill = new SolidColorBrush(UsageColors.ToColor(Shade(preset, severity))),
+                });
+            }
+            row.Children.Add(new TextBlock { Text = preset.Name, Margin = new Thickness(Space.Xs, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
+            ColorsBox.Items.Add(new ComboBoxItem { Content = row, Tag = preset.Id });
+        }
+        ColorsBox.SelectedIndex = Math.Max(0, choices.FindIndex(p => p.Id == UsageColors.Current.Id));
+        _loading = was;
+    }
+
+    /// A preset's color on this page's cards.
+    private uint Shade(UsageColorPreset preset, Severity severity) =>
+        UsageColors.Resolve(preset, severity, ActualTheme == ElementTheme.Dark ? UsageColors.CardDark : UsageColors.CardLight);
+
+    private void OnColorsChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || ColorsBox.SelectedItem is not ComboBoxItem { Tag: string id }) return;
+        Prefs.Current.UsageColors = id;
+        SaveAndApply();
+    }
+
+    /// A color button opens a picker on the color it shows. Picking one makes the set "Custom",
+    /// starting from the colors on screen, and applies when the picker closes.
+    private void OnPickColor(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string tag } button) return;
+        var index = int.Parse(tag, System.Globalization.CultureInfo.InvariantCulture);
+        var current = UsageColors.Current;
+        uint[] colors = [Shade(current, Severity.Normal), Shade(current, Severity.Warning), Shade(current, Severity.Critical)];
+        var picker = new ColorPicker
+        {
+            Color = UsageColors.ToColor(colors[index]),
+            IsAlphaEnabled = false,
+            IsMoreButtonVisible = false,
+            IsColorSliderVisible = true,
+            IsHexInputVisible = true,
+        };
+        var flyout = new Flyout { Content = picker };
+        flyout.Closed += (_, _) =>
+        {
+            var c = picker.Color;
+            var picked = UsageColors.Rgb(c.R, c.G, c.B);
+            if (picked == colors[index]) return;
+            colors[index] = picked;
+            Prefs.Current.CustomColors = [.. colors.Select(UsageColors.Hex)];
+            Prefs.Current.UsageColors = UsageColors.CustomId;
+            SaveAndApply();
+            FillColorsBox();
+        };
+        flyout.ShowAt(button);
+    }
+
+    /// The warning level stays below the critical one: moving one past the other pushes it along.
+    private void OnLevelChanged(NumberBox sender, NumberBoxValueChangedEventArgs e)
+    {
+        if (_loading) return;
+        if (double.IsNaN(sender.Value))
+        {
+            sender.Value = e.OldValue;
+            return;
+        }
+        var warning = (int)Math.Round(WarningBox.Value);
+        var critical = (int)Math.Round(CriticalBox.Value);
+        if (warning >= critical)
+        {
+            if (sender == WarningBox) critical = warning + 1;
+            else warning = critical - 1;
+        }
+        var levels = new UsageThresholds(warning, critical).Valid();
+        _loading = true;
+        WarningBox.Value = levels.Warning;
+        CriticalBox.Value = levels.Critical;
+        _loading = false;
+        Prefs.Current.WarningPercent = levels.Warning;
+        Prefs.Current.CriticalPercent = levels.Critical;
+        SaveAndApply();
+    }
+
+    private static void SaveAndApply()
+    {
+        if (!AppPaths.IsOverridden) Prefs.Current.Save();
+        App.ApplyUsageColors();
     }
 
     private void OnOpenDataFolder(object sender, RoutedEventArgs e) =>

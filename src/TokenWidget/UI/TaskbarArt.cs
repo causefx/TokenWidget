@@ -1,22 +1,27 @@
 using Microsoft.Win32;
 using TokenWidget.Core.Usage;
-using Windows.UI.ViewManagement;
 
 namespace TokenWidget.UI;
 
 /// The colors of the taskbar, not of the app: Windows can pair a dark taskbar with light apps.
-/// Values are Windows' own text and status colors for that surface (0xAARRGGBB). Built on the UI
-/// thread, then handed as an immutable value to whoever draws.
-internal sealed record TaskbarPalette(bool Dark, uint Accent)
+/// Text colors are Windows' own for that surface (0xAARRGGBB). The usage colors come from
+/// Settings > Usage colors, shaded for the taskbar. Built on the UI thread, then handed as an
+/// immutable value to whoever draws.
+internal sealed record TaskbarPalette(bool Dark, uint Accent, uint Caution, uint Critical, uint CautionText, uint CriticalText)
 {
+    /// The "Windows" colors: the accent, then Windows' caution and critical text colors, which also fill.
+    public TaskbarPalette(bool dark, uint accent)
+        : this(dark, accent, Opaque(UsageColors.WindowsColor(Severity.Warning, dark)), Opaque(UsageColors.WindowsColor(Severity.Critical, dark)),
+               Opaque(UsageColors.WindowsColor(Severity.Warning, dark)), Opaque(UsageColors.WindowsColor(Severity.Critical, dark)))
+    {
+    }
+
     public uint Text => Dark ? 0xFFFFFFFFu : 0xE4000000u;
     public uint Secondary => Dark ? 0xC5FFFFFFu : 0x9E000000u;
     public uint Track => Dark ? 0x40FFFFFFu : 0x29000000u;
     public uint Hover => Dark ? 0x15FFFFFFu : 0x0F000000u;
-    public uint Caution => Dark ? 0xFFFCE100u : 0xFF9D5D00u;
-    public uint Critical => Dark ? 0xFFFF99A4u : 0xFFC42B1Cu;
 
-    /// The fill of a bar or ring at this severity: the accent, then caution, then critical.
+    /// The fill of a bar or ring at this severity.
     public uint Fill(Severity severity) => severity switch
     {
         Severity.Critical => Critical,
@@ -25,32 +30,32 @@ internal sealed record TaskbarPalette(bool Dark, uint Accent)
     };
 
     /// The number's color: plain text until it needs attention.
-    public uint Value(Severity severity) => severity == Severity.Normal ? Text : Fill(severity);
+    public uint Value(Severity severity) => severity switch
+    {
+        Severity.Critical => CriticalText,
+        Severity.Warning => CautionText,
+        _ => Text,
+    };
 
     /// The taskbar's theme (Settings > Personalization > Colors > "Choose your default Windows mode")
-    /// and the app's accent in the shade Windows uses on that surface.
+    /// with the usage colors in use.
     public static TaskbarPalette Current()
     {
         var light = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "SystemUsesLightTheme", 0) is 1;
-        return new TaskbarPalette(!light, AccentFor(!light));
+        return For(!light, UsageColors.Current);
     }
 
-    private static uint AccentFor(bool dark)
+    /// A preset on a dark or light taskbar: fills stand out 3:1 from the taskbar, numbers 4.5:1.
+    public static TaskbarPalette For(bool dark, UsageColorPreset preset)
     {
-        var choice = Theme.All.FirstOrDefault(a => a.Id == Prefs.Current.Accent)?.Base;
-        if (choice is not { } c)
-        {
-            var w = new UISettings().GetColorValue(dark ? UIColorType.AccentLight2 : UIColorType.AccentDark1);
-            return Argb(w.R, w.G, w.B);
-        }
-        // Theme.ApplyAccent's shades: dark surfaces fill with Light2, light ones with Dark1.
-        byte Mix(byte a, byte b, double t) => (byte)Math.Round(a + (b - a) * t);
-        return dark
-            ? Argb(Mix(c.R, 255, 0.5), Mix(c.G, 255, 0.5), Mix(c.B, 255, 0.5))
-            : Argb(Mix(c.R, 0, 0.15), Mix(c.G, 0, 0.15), Mix(c.B, 0, 0.15));
+        if (preset.Dark is null) return new TaskbarPalette(dark, Opaque(UsageColors.AccentShade(dark)));
+        var surface = dark ? UsageColors.TaskbarDark : UsageColors.TaskbarLight;
+        uint Fill(Severity s) => Opaque(UsageColors.Resolve(preset, s, surface));
+        uint Text(Severity s) => Opaque(UsageColors.Resolve(preset, s, surface, UsageColors.TextContrast));
+        return new TaskbarPalette(dark, Fill(Severity.Normal), Fill(Severity.Warning), Fill(Severity.Critical), Text(Severity.Warning), Text(Severity.Critical));
     }
 
-    private static uint Argb(byte r, byte g, byte b) => 0xFF000000u | ((uint)r << 16) | ((uint)g << 8) | b;
+    private static uint Opaque(uint rgb) => 0xFF000000u | rgb;
 }
 
 /// One number on the taskbar: "Session" over "42%" over a bar.
@@ -62,7 +67,7 @@ internal static class TaskbarArt
 {
     public static IReadOnlyList<TaskbarItem> Items(UsageSummary? summary) =>
         summary is null ? [] :
-        [.. summary.Main.Select(m => new TaskbarItem(m.Id == "session" ? "Session" : "Week", $"{m.Percent}%", m.Fill, m.Severity()))];
+        [.. summary.Main.Select(m => new TaskbarItem(m.Id == "session" ? "Session" : "Week", $"{m.Percent}%", m.Fill, UsageColors.Of(m)))];
 
     /// The tray icon: the percent as large as it fits, over a bar that fills with it.
     /// At 16 px a ring leaves the digits too small to read, so the bar sits under them instead.

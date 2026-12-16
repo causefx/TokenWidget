@@ -1,4 +1,5 @@
 using TokenWidget.Core.Usage;
+using TokenWidget.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -9,9 +10,9 @@ public sealed partial class MetricRow : UserControl
 {
     public MetricRow() => InitializeComponent();
 
-    /// A usage limit: the bar turns amber, then red, as it fills.
+    /// A usage limit: the bar turns the warning color, then the critical one, at the levels in Settings.
     public void Show(UsageMetric metric, DateTimeOffset now) =>
-        Show(metric.Title, metric.ResetText(now), metric.Fill, $"{metric.Percent}%", metric.Severity().ToString());
+        Show(metric.Title, metric.ResetText(now), metric.Fill, $"{metric.Percent}%", UsageColors.Of(metric).ToString());
 
     /// Any row: a share of the week, the extra-credits pool.
     public void Show(string title, string detail, double fill, string percent, string state = "Normal", bool showBar = true)

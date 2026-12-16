@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using TokenWidget.Controls;
 using TokenWidget.Core.Usage;
+using TokenWidget.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
@@ -98,7 +99,7 @@ public sealed partial class UsagePage : Page
             ExtraRow.Show("Usage credits", "Spent this month, no monthly limit", 0, Money(extra.SpentMajor, currency), "Neutral", showBar: false);
         else
             ExtraRow.Show("Usage credits", $"{Money(extra.SpentMajor, currency)} of {Money((extra.MonthlyLimit ?? 0) / 100, currency)} this month",
-                extra.Percent, $"{extra.Percent}%", extra.Percent >= 85 ? "Critical" : extra.Percent >= 60 ? "Warning" : "Normal");
+                extra.Percent, $"{extra.Percent}%", UsageColors.Of(extra.Percent).ToString());
     }
 
     private static string Money(double amount, string currency) =>

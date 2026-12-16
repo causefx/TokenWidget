@@ -11,12 +11,12 @@
                 <VisualState x:Name="Normal" />
                 <VisualState x:Name="Warning">
                     <VisualState.Setters>
-                        <Setter Target="Bar.Foreground" Value="{ThemeResource SystemFillColorCautionBrush}" />
+                        <Setter Target="Bar.Foreground" Value="{ThemeResource UsageWarningBrush}" />
                     </VisualState.Setters>
                 </VisualState>
                 <VisualState x:Name="Critical">
                     <VisualState.Setters>
-                        <Setter Target="Bar.Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
+                        <Setter Target="Bar.Foreground" Value="{ThemeResource UsageCriticalBrush}" />
                     </VisualState.Setters>
                 </VisualState>
                 <!-- Shares, not limits: a neutral bar. -->
@@ -44,6 +44,7 @@
         <ProgressBar
             x:Name="Bar"
             Grid.Column="1"
+            Foreground="{ThemeResource UsageNormalBrush}"
             VerticalAlignment="Center"
             Maximum="100" />
         <TextBlock

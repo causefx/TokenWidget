@@ -1,4 +1,5 @@
 using TokenWidget.Core.Usage;
+using TokenWidget.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -21,7 +22,7 @@ public sealed partial class MetricCard : UserControl
         var absolute = ResetCountdown.Absolute(metric.Bucket.ResetsAt, now);
         ResetAtText.Text = absolute.Length == 0 ? "" : char.IsDigit(absolute[0]) ? $"at {absolute}" : absolute;
         ResetAtText.Visibility = absolute.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        VisualStateManager.GoToState(this, metric.Severity().ToString(), false);
+        VisualStateManager.GoToState(this, UsageColors.Of(metric).ToString(), false);
 
         var pacing = metric.Pacing(now);
         ChipText.Text = pacing?.Label ?? "";

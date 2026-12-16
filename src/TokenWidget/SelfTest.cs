@@ -96,6 +96,43 @@ public static partial class SelfTest
             Check("the label stacks inside a vertical taskbar", side.Width <= 48 && side.Height > flat.Height, $"{side.Width}x{side.Height}");
         }
 
+        // Usage colors: the levels move every severity together, presets reach the taskbar and the
+        // window's brushes, pale colors darken on light surfaces, and custom colors are saved.
+        Prefs.Current.WarningPercent = 40;
+        var lowered = TaskbarArt.Items(model.Summary);
+        Check("a lower warning level warns sooner everywhere",
+            lowered[0].Severity == Severity.Warning && WidgetCards.ColorFor(42) == BarImage.Amber && UsageColors.Of(model.Summary!.Main[0]) == Severity.Warning,
+            $"{lowered[0].Severity}, widget {WidgetCards.ColorFor(42)}");
+        Prefs.Current.WarningPercent = 60;
+        Check("the default levels are 60 and 85", UsageColors.Thresholds == UsageThresholds.Default);
+
+        var neon = UsageColors.Presets.First(p => p.Id == "neon");
+        var mono = UsageColors.Presets.First(p => p.Id == "monochrome");
+        var neonBar = TaskbarPalette.For(false, neon);
+        Check("a preset colors the taskbar", neonBar.Fill(Severity.Normal) != TaskbarPalette.For(false, UsageColors.Presets[0]).Fill(Severity.Normal)
+            && UsageColors.Contrast(neonBar.Value(Severity.Warning) & 0xFFFFFF, UsageColors.TaskbarLight) >= UsageColors.TextContrast);
+        var monoWarning = UsageColors.Resolve(mono, Severity.Warning, UsageColors.CardLight);
+        var monoCritical = UsageColors.Resolve(mono, Severity.Critical, UsageColors.CardLight);
+        Check("pale colors darken on a light surface", UsageColors.Contrast(monoCritical, UsageColors.CardLight) >= 3
+            && UsageColors.Contrast(monoCritical, UsageColors.CardLight) > UsageColors.Contrast(monoWarning, UsageColors.CardLight)
+            && UsageColors.Contrast(UsageColors.Resolve(neon, Severity.Warning, UsageColors.CardLight), UsageColors.CardLight) >= 3);
+
+        var lightTheme = (ResourceDictionary)Application.Current.Resources.ThemeDictionaries["Light"];
+        var windowsBrush = lightTheme["UsageNormalBrush"];
+        Prefs.Current.UsageColors = "neon";
+        UsageColors.Apply();
+        var neonBrush = lightTheme["UsageNormalBrush"] as SolidColorBrush;
+        Prefs.Current.UsageColors = UsageColors.WindowsId;
+        UsageColors.Apply();
+        Check("a preset swaps the window's brushes and Windows brings them back",
+            neonBrush?.Color == UsageColors.ToColor(UsageColors.Resolve(neon, Severity.Normal, UsageColors.CardLight)) && ReferenceEquals(lightTheme["UsageNormalBrush"], windowsBrush));
+
+        Prefs.Current.CustomColors = ["#112233", "#445566", "#778899"];
+        var saved = JsonSerializer.Deserialize(JsonSerializer.Serialize(Prefs.Current, AppJson.Default.Prefs), AppJson.Default.Prefs);
+        Check("custom colors are saved", saved?.CustomColors?.SequenceEqual(["#112233", "#445566", "#778899"]) == true
+            && UsageColors.Custom == new UsageColorSet(0x112233, 0x445566, 0x778899));
+        Prefs.Current.CustomColors = null;
+
         // Every page opens, and every command in a command bar has a label and a shortcut.
         foreach (var page in Enum.GetValues<SidebarPage>())
         {
@@ -111,6 +148,9 @@ public static partial class SelfTest
         window.Show("settings");
         await Task.Delay(300);
         Check("Settings opens", Find<SettingsPage>(window.RootElement).Any());
+        Check("Settings has the usage colors and levels", Find<ComboBox>(window.RootElement).Any(b => b.Name == "ColorsBox" && b.Items.Count == UsageColors.Presets.Length)
+            && Find<NumberBox>(window.RootElement).Any(b => b.Name == "WarningBox" && b.Value == 60)
+            && Find<NumberBox>(window.RootElement).Any(b => b.Name == "CriticalBox" && b.Value == 85));
         Check("Settings has the taskbar switches", Find<TextBlock>(window.RootElement).Any(t => t.Text == "Usage on the taskbar")
             && Find<TextBlock>(window.RootElement).Any(t => t.Text == "Week in its own tray icon"));
         Check("Settings shows the Claude Code folder",Find<TextBlock>(window.RootElement).Any(t => t.Text.Contains(".claude", StringComparison.OrdinalIgnoreCase) || t.Text.Contains("CLAUDE_CONFIG_DIR", StringComparison.Ordinal)));
