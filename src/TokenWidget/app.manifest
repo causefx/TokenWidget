@@ -2,6 +2,13 @@
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
   <assemblyIdentity version="1.0.0.0" name="TokenWidget.app"/>
 
+  <!-- Ties this exe to the TokenWidget sparse package (Package/AppxManifest.xml), once
+       tools/register-widget.ps1 registered it. Without the package, the exe runs as before. -->
+  <msix xmlns="urn:schemas-microsoft-com:msix.v1"
+        publisher="CN=TokenWidget Dev"
+        packageName="TokenWidget"
+        applicationId="TokenWidget" />
+
   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
     <application>
       <!-- Windows 10 and 11. Unpackaged apps need this for the custom title bar. -->

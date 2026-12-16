@@ -1,12 +1,29 @@
 # TokenWidget
 
-A native Windows app in WinUI 3. It runs on this PC only, with a local
-SQLite database and no server.
+A Windows 11 port of [TokenEater](https://github.com/AThevon/TokenEater) (macOS) in WinUI 3:
+Claude usage limits (5-hour session, weekly, per-model weekly, extra credits, pacing) in a window,
+the tray, and a Widgets board widget. Local SQLite database of fetched answers, no server.
+
+## How it gets the numbers
+
+- Reads the Claude Code sign-in from `%USERPROFILE%\.claude\.credentials.json` (or `CLAUDE_CONFIG_DIR`). Read only: never refresh, write, or log the token.
+- One call: `GET https://api.anthropic.com/api/oauth/usage` with `Authorization: Bearer`, `anthropic-beta: oauth-2025-04-20`, `User-Agent: claude-code/<version>`. 401/403 = sign-in expired (open Claude Code); 429 = back off (`RateLimitBackoff`, 30 min to 6 h).
+- `UsagePoller` is the only caller (default every 5 min). The window, the tray, and the widget all read its state.
+- Decoding follows TokenEater's rules (`UsageParser`): a flat key with a utilization wins whole; otherwise `limits[]` fills in; null is unknown, not 0 %. Keep the tests in `UsageParserTests` passing when the API shape changes.
+- Test runs (`APP_STORE` in `%TEMP%`) are offline: no API calls, no tray icon, no widget server.
+
+## Widgets board
+
+- The board only lists providers with package identity. `Package/AppxManifest.xml` is a sparse package pointing at the installed exe; `tools/register-widget.ps1` stages and registers it (needs Developer Mode). `-Unregister` removes it.
+- `Widgets/UsageWidgetProvider.cs` is the COM class (CLSID in the manifest and in `ClassId` must match); `WidgetServer` registers it at launch when the process has identity. The board starts `TokenWidget.exe -RegisterProcessAsComServer` when the app is not running: that start stays in the tray.
+- Cards are built whole in `WidgetCards.cs` (Adaptive Cards 1.5, no `${}` binding); bars are PNG data URIs from `BarImage.cs`.
+- `build.ps1` keeps `%LOCALAPPDATA%\Programs\TokenWidget\Package` (robocopy /XD), so a rebuild keeps the widget registered. Re-run `register-widget.ps1` after changing the package manifest.
 
 ## Layout
 
-- `src/TokenWidget/` the app. `App.xaml.cs` lists the agent flags and starts the window; `MainWindow.xaml` has the title bar and the navigation.
-- `src/TokenWidget.Core/` rules and data logic with no WinUI: the models and `ItemStore` (SQLite). Tests in `tests/TokenWidget.Core.Tests/`.
+- `src/TokenWidget/` the app. `App.xaml.cs` lists the agent flags and wires the poller, tray, and widget server; `Program.cs` keeps one instance; `MainWindow.xaml` has the title bar and the navigation; `Pages/UsagePage` is the dashboard.
+- `src/TokenWidget.Core/` rules and data logic with no WinUI: `Usage/` (credentials, client, parser, pacing, countdown, backoff, poller) and `UsageStore` (SQLite). Tests in `tests/TokenWidget.Core.Tests/`.
+- `THIRD-PARTY-NOTICES.md` carries TokenEater's MIT license. Keep it.
 - `TokenWidget.slnx` the solution. There is no Visual Studio project to open: everything builds with the .NET SDK.
 - `build.ps1` builds and installs `%LOCALAPPDATA%\Programs\TokenWidget\TokenWidget.exe` with a Start menu entry.
 - `Icon/AppIcon.svg` the app icon. `build.ps1` renders it with `tools/make-icon.ps1`; `tools/make-icon.ps1 -Review` writes every size on light and dark into one PNG.
@@ -24,6 +41,7 @@ SQLite database and no server.
 - The app writes agent output (PASS lines, snapshot paths, crashes) to the file in `APP_LOG`; the tools print it. A WinUI app has no dependable stdout.
 - Snapshots, seed data, and the self-test refuse to run without `APP_STORE` in `%TEMP%`.
 - Never test against the real database in `%LOCALAPPDATA%\TokenWidget\`.
+- Snapshot scenarios: `APP_SEED=1` (Pro), `max-models`, `ultra`, `empty` (see `SeedData.cs`).
 - Then check the grid: `tools/grid-lint.ps1` and `tools/check-layout.ps1`. Both print PASS.
 - A change is done when the build has no errors or warnings, the grid checks pass, and you looked at the light and dark snapshots.
 - A build for other PCs: `tools/publish.ps1` (self-contained) or `tools/publish.ps1 -Aot` (NativeAOT, starts about 2.5x faster). It fails on trim warnings and runs the self-test on the result. JSON goes through `AppJson` (source generated), never reflection.

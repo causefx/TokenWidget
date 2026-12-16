@@ -97,7 +97,7 @@
                         </toolkit:SettingsCard.HeaderIcon>
                         <Button Click="OnOpenDataFolder" Content="Open data folder" />
                     </toolkit:SettingsCard>
-                    <toolkit:SettingsCard Description="A Windows port of TokenEater by Adrien Thevon, MIT license." Header="Based on TokenEater">
+                    <toolkit:SettingsCard Description="A Windows port of TokenEater by AThevon, MIT license." Header="Based on TokenEater">
                         <toolkit:SettingsCard.HeaderIcon>
                             <FontIcon Glyph="&#xE8F1;" />
                         </toolkit:SettingsCard.HeaderIcon>

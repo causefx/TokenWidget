@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The TokenWidget sparse package ("packaged with external location"). It gives the installed,
+  unpackaged TokenWidget.exe a package identity, which the Windows 11 Widgets board requires,
+  and declares the widget provider. Nothing is copied: the exe stays in %LOCALAPPDATA%\Programs\TokenWidget.
+  tools/register-widget.ps1 stages this folder and registers it. The identity must match the
+  <msix> element in src/TokenWidget/app.manifest, and the CLSID UsageWidgetProvider.ClassId.
+-->
+<Package
+    xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+    xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+    xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+    xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+    xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+    xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+    IgnorableNamespaces="uap uap3 uap10 com rescap">
+
+  <Identity Name="TokenWidget" Publisher="CN=TokenWidget Dev" Version="1.0.0.0" ProcessorArchitecture="__ARCH__" />
+
+  <Properties>
+    <DisplayName>TokenWidget</DisplayName>
+    <PublisherDisplayName>TokenWidget</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
+  </Properties>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+  </Capabilities>
+
+  <Applications>
+    <Application Id="TokenWidget" Executable="TokenWidget.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+      <!-- No second Start entry: build.ps1 already makes one. -->
+      <uap:VisualElements
+          AppListEntry="none"
+          DisplayName="TokenWidget"
+          Description="Your Claude usage limits on the Widgets board"
+          BackgroundColor="transparent"
+          Square150x150Logo="Assets\Square150x150Logo.png"
+          Square44x44Logo="Assets\Square44x44Logo.png" />
+      <Extensions>
+        <!-- The board starts TokenWidget.exe with this argument when it needs the provider and the app is not running. -->
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:ExeServer Executable="TokenWidget.exe" Arguments="-RegisterProcessAsComServer" DisplayName="TokenWidget widget provider">
+              <com:Class Id="6E2B7A2D-4C1F-4F8E-9D3A-7B1C5E0A9F42" DisplayName="TokenWidget widget provider" />
+            </com:ExeServer>
+          </com:ComServer>
+        </com:Extension>
+
+        <uap3:Extension Category="windows.appExtension">
+          <uap3:AppExtension Name="com.microsoft.windows.widgets" DisplayName="TokenWidget" Id="TokenWidget" PublicFolder="Public">
+            <uap3:Properties>
+              <WidgetProvider>
+                <ProviderIcons>
+                  <Icon Path="Assets\StoreLogo.png" />
+                </ProviderIcons>
+                <Activation>
+                  <CreateInstance ClassId="6E2B7A2D-4C1F-4F8E-9D3A-7B1C5E0A9F42" />
+                </Activation>
+                <Definitions>
+                  <Definition
+                      Id="ClaudeUsage"
+                      DisplayName="Claude usage"
+                      Description="Your Claude session and weekly limits, and when they reset."
+                      AllowMultiple="true"
+                      IsCustomizable="false">
+                    <Capabilities>
+                      <Capability><Size Name="small" /></Capability>
+                      <Capability><Size Name="medium" /></Capability>
+                      <Capability><Size Name="large" /></Capability>
+                    </Capabilities>
+                    <ThemeResources>
+                      <Icons>
+                        <Icon Path="ProviderAssets\Icon.png" />
+                      </Icons>
+                      <Screenshots>
+                        <Screenshot Path="ProviderAssets\Screenshot.png" DisplayAltText="The Claude usage widget" />
+                      </Screenshots>
+                      <DarkMode />
+                      <LightMode />
+                    </ThemeResources>
+                  </Definition>
+                </Definitions>
+              </WidgetProvider>
+            </uap3:Properties>
+          </uap3:AppExtension>
+        </uap3:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>
