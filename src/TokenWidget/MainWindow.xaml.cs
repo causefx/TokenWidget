@@ -17,7 +17,9 @@ public sealed partial class MainWindow : Window
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
-        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+        // Standard (32 epx) caption buttons, like Windows Settings: Tall ones fill the whole 48 epx bar
+        // and their hover looks oversized next to the pane toggle.
+        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
         this.SizeAndCenter(1000, 760);
         this.MinimumSize(720, 480);
         ApplyTheme(Prefs.Current.Theme);
