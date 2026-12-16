@@ -53,6 +53,9 @@ public static class Snapshot
                     await CaptureAsync(window, Path.Combine(dir, $"{file}-{mode}.png"));
                     expander.IsExpanded = false;
                 }
+                // Settings keeps its scroll position: start the next theme's capture at the top.
+                foreach (var scroller in SelfTest.Find<Microsoft.UI.Xaml.Controls.ScrollViewer>(window.RootElement)) scroller.ChangeView(null, 0, null, true);
+                await Task.Delay(200);
             }
         }
         if (only is null || only.Contains("taskbar"))

@@ -57,15 +57,20 @@
                     ui:GridProbe.Area="page"
                     ui:GridProbe.Name="taskbar" />
                 <StackPanel Spacing="{StaticResource SpaceXs}" ui:GridProbe.Area="page" ui:GridProbe.Name="taskbar-cards">
+                    <toolkit:SettingsCard Description="Session and week next to the tray, or above it when the taskbar is on the side of the screen." Header="Usage on the taskbar">
+                        <toolkit:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE75B;" />
+                        </toolkit:SettingsCard.HeaderIcon>
+                        <ToggleSwitch x:Name="LabelSwitch" Toggled="OnTaskbarToggled" />
+                    </toolkit:SettingsCard>
                     <toolkit:SettingsExpander
                         x:Name="LabelExpander"
-                        Description="Session and week next to the tray, or above it when the taskbar is on the side of the screen. Its style, size, and names are below."
-                        IsExpanded="True"
-                        Header="Usage on the taskbar">
+                        Description="How the label on the taskbar looks. Open for a preview, what it shows, names, size, and a background."
+                        Header="Label style">
                         <toolkit:SettingsExpander.HeaderIcon>
-                            <FontIcon Glyph="&#xE75B;" />
+                            <FontIcon Glyph="&#xE771;" />
                         </toolkit:SettingsExpander.HeaderIcon>
-                        <ToggleSwitch x:Name="LabelSwitch" Toggled="OnTaskbarToggled" />
+                        <ComboBox x:Name="LabelStyleBox" MinWidth="200" SelectionChanged="OnLabelLookChanged" />
                         <toolkit:SettingsExpander.Items>
                             <!-- The label as it looks now, on the taskbar's color: bottom, then side. -->
                             <toolkit:SettingsCard x:Name="LabelPreviewCard" ContentAlignment="Left">
@@ -77,9 +82,6 @@
                                         <Image x:Name="PreviewSideImage" HorizontalAlignment="Center" VerticalAlignment="Bottom" Stretch="None" />
                                     </Border>
                                 </StackPanel>
-                            </toolkit:SettingsCard>
-                            <toolkit:SettingsCard Header="Style">
-                                <ComboBox x:Name="LabelStyleBox" MinWidth="200" SelectionChanged="OnLabelLookChanged" />
                             </toolkit:SettingsCard>
                             <toolkit:SettingsCard Header="Show">
                                 <ComboBox x:Name="LabelShowBox" MinWidth="200" SelectionChanged="OnLabelLookChanged" />
