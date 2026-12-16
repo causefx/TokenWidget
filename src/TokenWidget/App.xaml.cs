@@ -64,8 +64,11 @@ public partial class App : Application
         {
             var identity = WidgetServer.HasPackageIdentity;
             AgentLog.Line($"START {(WidgetServer.StartedByWidgetsBoard ? "by the Widgets board" : LoginItem.StartedAtLogin ? "at sign-in" : "by the user")}, package identity: {(identity ? "yes" : "no")}");
-            var provider = new UsageWidgetProvider(() => Model.State, Model.Refresh, () => MainWindow.DispatcherQueue.TryEnqueue(ShowWindow));
-            if (identity && WidgetServer.Register(provider)) AgentLog.Line($"WIDGET provider registered, {provider.Count} widget(s) on the board");
+            if (identity)
+            {
+                var provider = new UsageWidgetProvider(() => Model.State, Model.Refresh, () => MainWindow.DispatcherQueue.TryEnqueue(ShowWindow));
+                if (WidgetServer.Register(provider)) AgentLog.Line($"WIDGET provider registered, {provider.Count} widget(s) on the board");
+            }
             Model.PropertyChanged += (_, e) =>
             {
                 if (e.PropertyName is nameof(AppModel.State) or nameof(AppModel.Now)) WidgetServer.Provider?.UpdateAll();
