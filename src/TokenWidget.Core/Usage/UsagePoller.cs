@@ -98,13 +98,32 @@ public sealed class UsagePoller : IDisposable
             var wait = _nextAttempt - _time.GetUtcNow();
             if (wait > TimeSpan.Zero)
             {
-                try { await _poke.WaitAsync(wait, stop).ConfigureAwait(false); }
+                bool poked;
+                try { poked = await _poke.WaitAsync(wait, stop).ConfigureAwait(false); }
                 catch (OperationCanceledException) { return; }
-                // A poke during a rate-limit backoff waits for the backoff to end.
-                if (State.Error == UsageErrorKind.RateLimited && State.RetryAt > _time.GetUtcNow()) continue;
+                if (poked)
+                {
+                    // A poke during a rate-limit backoff waits for the backoff to end.
+                    if (State.Error == UsageErrorKind.RateLimited && State.RetryAt > _time.GetUtcNow()) continue;
+                    // Pokes come in bursts (a file watcher fires several times per write; Refresh
+                    // pressed twice). Never ask Anthropic twice within MinimumGap.
+                    if (_time.GetUtcNow() - _lastAttempt < MinimumGap) continue;
+                }
             }
             await RefreshAsync(stop).ConfigureAwait(false);
+            Drain();
         }
+    }
+
+    /// The shortest time between two requests, however often Refresh is asked for.
+    public static readonly TimeSpan MinimumGap = TimeSpan.FromSeconds(30);
+
+    private DateTimeOffset _lastAttempt = DateTimeOffset.MinValue;
+
+    /// Pokes that arrived during a fetch are answered by that fetch.
+    private void Drain()
+    {
+        while (_poke.Wait(0)) { }
     }
 
     /// One fetch. Public so the self-test and tests can drive it without the timer.
@@ -115,6 +134,7 @@ public sealed class UsagePoller : IDisposable
         try
         {
             var now = _time.GetUtcNow();
+            _lastAttempt = now;
             var credential = _readCredential();
             if (credential is null)
             {

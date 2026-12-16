@@ -62,8 +62,10 @@ public partial class App : Application
         // has the package identity (tools/register-widget.ps1); otherwise the board never asks.
         if (!IsTestRun)
         {
+            var identity = WidgetServer.HasPackageIdentity;
+            AgentLog.Line($"START {(WidgetServer.StartedByWidgetsBoard ? "by the Widgets board" : LoginItem.StartedAtLogin ? "at sign-in" : "by the user")}, package identity: {(identity ? "yes" : "no")}");
             var provider = new UsageWidgetProvider(() => Model.State, Model.Refresh, () => MainWindow.DispatcherQueue.TryEnqueue(ShowWindow));
-            if (WidgetServer.HasPackageIdentity) WidgetServer.Register(provider);
+            if (identity && WidgetServer.Register(provider)) AgentLog.Line($"WIDGET provider registered, {provider.Count} widget(s) on the board");
             Model.PropertyChanged += (_, e) =>
             {
                 if (e.PropertyName is nameof(AppModel.State) or nameof(AppModel.Now)) WidgetServer.Provider?.UpdateAll();

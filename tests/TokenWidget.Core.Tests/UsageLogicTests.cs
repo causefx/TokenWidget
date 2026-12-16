@@ -194,6 +194,24 @@ public class PollerTests : IDisposable
     }
 
     [Fact]
+    public async Task ABurstOfRefreshesMakesOneRequest()
+    {
+        using var store = new UsageStore(_path);
+        var calls = 0;
+        using var poller = new UsagePoller(() => new ClaudeCredential("t", null, null), (_, _) =>
+        {
+            Interlocked.Increment(ref calls);
+            return Task.FromResult((Json, UsageParser.Parse(Json)));
+        }, store);
+        poller.Start();
+        // The first fetch runs at start; five pokes right after (a file watcher burst) ask for nothing more.
+        for (var i = 0; i < 50 && Volatile.Read(ref calls) == 0; i++) await Task.Delay(20, TestContext.Current.CancellationToken);
+        for (var i = 0; i < 5; i++) poller.Poke();
+        await Task.Delay(500, TestContext.Current.CancellationToken);
+        Assert.Equal(1, Volatile.Read(ref calls));
+    }
+
+    [Fact]
     public async Task NoCredentialsSaysHowToSignIn()
     {
         using var store = new UsageStore(_path);

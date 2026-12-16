@@ -43,6 +43,7 @@ public sealed partial class UsageWidgetProvider : IWidgetProvider
 
     public void CreateWidget(WidgetContext widgetContext)
     {
+        AgentLog.Line($"WIDGET created {widgetContext.Id} ({widgetContext.Size})");
         lock (_lock) _widgets[widgetContext.Id] = (SizeOf(widgetContext.Size), true);
         Update(widgetContext.Id);
     }
@@ -54,6 +55,7 @@ public sealed partial class UsageWidgetProvider : IWidgetProvider
 
     public void OnActionInvoked(WidgetActionInvokedArgs actionInvokedArgs)
     {
+        AgentLog.Line($"WIDGET action {actionInvokedArgs.Verb}");
         switch (actionInvokedArgs.Verb)
         {
             case WidgetCards.RefreshVerb: _refresh(); break;
