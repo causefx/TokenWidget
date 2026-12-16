@@ -41,6 +41,10 @@ public sealed class Prefs
     public int RefreshMinutes { get; set; } = 5;
     /// Closing the window keeps TokenWidget in the tray, so the widget keeps updating. Said once.
     public bool TrayHintShown { get; set; }
+    /// Session and week drawn on the taskbar, next to the tray (UI/TaskbarLabel).
+    public bool TaskbarLabel { get; set; } = true;
+    /// A second tray icon with the week; the first one always shows the session.
+    public bool WeekTrayIcon { get; set; } = true;
 
     private static Prefs? _current;
     public static Prefs Current => _current ??= Load();

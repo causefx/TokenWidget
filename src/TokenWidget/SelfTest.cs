@@ -1,6 +1,7 @@
 using System.Text.Json;
 using TokenWidget.Core.Usage;
 using TokenWidget.Pages;
+using TokenWidget.UI;
 using TokenWidget.Widgets;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -12,7 +13,7 @@ namespace TokenWidget;
 /// prints PASS or FAIL per check, and exits with code 0 or 1.
 ///   $env:APP_STORE="$env:TEMP\TokenWidget-self.db"; $env:APP_SEED="1"; TokenWidget.exe --selftest
 /// (tools/selftest.ps1 does this.) Add a check for every story with logic.
-public static class SelfTest
+public static partial class SelfTest
 {
     public static bool Requested => Environment.GetCommandLineArgs().Contains("--selftest");
 
@@ -73,6 +74,28 @@ public static class SelfTest
         var empty = WidgetCards.Build(UsageState.Empty with { Error = UsageErrorKind.NoCredentials }, CardSize.Medium, DateTimeOffset.Now);
         Check("a widget with no sign-in says how to sign in", empty.Contains("/login"));
 
+        // The taskbar: the numbers it shows, the tray icon drawn from them, and a label that fits.
+        var items = TaskbarArt.Items(model.Summary);
+        Check("the taskbar shows session and week", items.Select(i => $"{i.Caption} {i.Value}").SequenceEqual(["Session 42%", "Week 45%"]),
+            string.Join(", ", items.Select(i => $"{i.Caption} {i.Value}")));
+        var palette = new TaskbarPalette(true, 0xFF99C9FF);
+        Check("a high number turns the critical color", palette.Value(Severity.Critical) == palette.Critical && palette.Value(Severity.Normal) == palette.Text);
+        unsafe
+        {
+            using var glyph = TaskbarArt.TrayGlyph(42, 42, Severity.Normal, palette, 16);
+            var ink = 0;
+            for (var i = 0; i < 16 * 16; i++) if (glyph.Pixels[i] >> 24 > 128) ink++;
+            var icon = glyph.ToIcon();
+            Check("the tray icon draws the session number", ink > 30 && icon != 0, $"{ink} pixels");
+            if (icon != 0) DestroyIcon(icon);
+        }
+        using (var flat = TaskbarArt.Label(items, palette, vertical: false, 1, 48, hover: false))
+        using (var side = TaskbarArt.Label(items, palette, vertical: true, 1, 48, hover: false))
+        {
+            Check("the label fits a horizontal taskbar", flat.Height <= 44 && flat.Width > flat.Height, $"{flat.Width}x{flat.Height}");
+            Check("the label stacks inside a vertical taskbar", side.Width <= 48 && side.Height > flat.Height, $"{side.Width}x{side.Height}");
+        }
+
         // Every page opens, and every command in a command bar has a label and a shortcut.
         foreach (var page in Enum.GetValues<SidebarPage>())
         {
@@ -88,11 +111,17 @@ public static class SelfTest
         window.Show("settings");
         await Task.Delay(300);
         Check("Settings opens", Find<SettingsPage>(window.RootElement).Any());
-        Check("Settings shows the Claude Code folder", Find<TextBlock>(window.RootElement).Any(t => t.Text.Contains(".claude", StringComparison.OrdinalIgnoreCase) || t.Text.Contains("CLAUDE_CONFIG_DIR", StringComparison.Ordinal)));
+        Check("Settings has the taskbar switches", Find<TextBlock>(window.RootElement).Any(t => t.Text == "Usage on the taskbar")
+            && Find<TextBlock>(window.RootElement).Any(t => t.Text == "Week in its own tray icon"));
+        Check("Settings shows the Claude Code folder",Find<TextBlock>(window.RootElement).Any(t => t.Text.Contains(".claude", StringComparison.OrdinalIgnoreCase) || t.Text.Contains("CLAUDE_CONFIG_DIR", StringComparison.Ordinal)));
 
         AgentLog.Line(_failures == 0 ? $"SELFTEST PASS {_count} checks" : $"SELFTEST FAIL {_failures} of {_count} checks");
         AgentLog.Exit(_failures == 0 ? 0 : 1);
     }
+
+    [System.Runtime.InteropServices.LibraryImport("user32.dll")]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static partial bool DestroyIcon(nint icon);
 
     private static void Check(string name, bool ok, string detail = "")
     {

@@ -26,7 +26,8 @@ public partial class App : Application
     public static AppModel Model { get; private set; } = null!;
     public static MainWindow MainWindow { get; private set; } = null!;
 
-    private static TrayIcon? _tray;
+    private static TrayIcon? _tray, _weekTray;
+    private static TaskbarLabel? _label;
     private static FileSystemWatcher? _credentialsWatcher;
     private static bool _quitting;
 
@@ -97,26 +98,71 @@ public partial class App : Application
         });
     }
 
+    private static string AppIconPath => Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
+
+    private static List<(string, Action?, bool)> TrayMenu() =>
+    [
+        (Model.Summary?.TrayLine() ?? "No usage data yet", null, false),
+        (Model.StatusLine, null, false),
+        ("-", null, false),
+        ("Open TokenWidget", ShowWindow, true),
+        ("Refresh now", Model.Refresh, !Model.State.IsRefreshing),
+        ("Open usage on claude.ai", () => Process.Start(new ProcessStartInfo("https://claude.ai/settings/usage") { UseShellExecute = true }), true),
+        ("-", null, false),
+        ("Quit TokenWidget", Quit, true),
+    ];
+
     private static void StartTray()
     {
-        _tray = new TrayIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"), "TokenWidget");
-        _tray.Open = ShowWindow;
-        _tray.Menu = () =>
-        [
-            (Model.Summary?.TrayLine() ?? "No usage data yet", null, false),
-            (Model.StatusLine, null, false),
-            ("-", null, false),
-            ("Open TokenWidget", ShowWindow, true),
-            ("Refresh now", Model.Refresh, !Model.State.IsRefreshing),
-            ("Open usage on claude.ai", () => Process.Start(new ProcessStartInfo("https://claude.ai/settings/usage") { UseShellExecute = true }), true),
-            ("-", null, false),
-            ("Quit TokenWidget", Quit, true),
-        ];
-        UpdateTray();
+        _tray = new TrayIcon(AppIconPath, "TokenWidget") { Open = ShowWindow, Menu = TrayMenu };
+        // Theme or accent changed in Windows: redraw the numbers in the taskbar's new colors.
+        _tray.SettingChanged = () => MainWindow.DispatcherQueue.TryEnqueue(UpdateTaskbar);
+        ApplyTaskbarPrefs();
         Model.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(AppModel.State) or nameof(AppModel.Now)) UpdateTray();
+            if (e.PropertyName is nameof(AppModel.State)) UpdateTaskbar();
         };
+    }
+
+    /// Creates or removes the week icon and the taskbar label to match Settings. UI thread.
+    public static void ApplyTaskbarPrefs()
+    {
+        if (_tray is null) return;
+        if (Prefs.Current.WeekTrayIcon && _weekTray is null)
+            _weekTray = new TrayIcon(AppIconPath, "TokenWidget: week", id: 2) { Open = ShowWindow, Menu = TrayMenu };
+        else if (!Prefs.Current.WeekTrayIcon && _weekTray is not null) { _weekTray.Dispose(); _weekTray = null; }
+
+        if (Prefs.Current.TaskbarLabel && _label is null)
+        {
+            _label = new TaskbarLabel
+            {
+                Open = () => MainWindow.DispatcherQueue.TryEnqueue(ShowWindow),
+                Menu = (x, y) => MainWindow.DispatcherQueue.TryEnqueue(() => _tray?.ShowMenu(x, y)),
+            };
+        }
+        else if (!Prefs.Current.TaskbarLabel && _label is not null) { _label.Dispose(); _label = null; }
+        UpdateTray();
+        UpdateTaskbar();
+    }
+
+    /// The numbers in the tray icons and on the taskbar label, in the taskbar's colors.
+    /// Changes only when the usage, the theme, or the accent does. UI thread.
+    public static void UpdateTaskbar()
+    {
+        if (_tray is null) return;
+        var palette = TaskbarPalette.Current();
+        var items = TaskbarArt.Items(Model.Summary);
+        var size = TrayIcon.IconSize;
+        nint Glyph(UsageMetric? m)
+        {
+            if (m is null) return 0;
+            using var art = TaskbarArt.TrayGlyph(m.Percent, m.Fill, m.Severity(), palette, size);
+            return art.ToIcon();
+        }
+        _tray.SetIcon(Glyph(Model.Summary?.Session));
+        _weekTray?.SetIcon(Glyph(Model.Summary?.Weekly));
+        _label?.Show(new TaskbarLabel.Content(items, palette));
     }
 
     /// "Claude · Session 42% · Week 18%" and, on a second line, when the session resets.
@@ -124,6 +170,12 @@ public partial class App : Application
     {
         if (_tray is null) return;
         var summary = Model.Summary;
+        if (_weekTray is not null)
+        {
+            var week = summary?.Weekly;
+            var weekReset = week?.ShortReset(Model.Now);
+            _weekTray.SetTip(week is null ? "TokenWidget: no weekly usage yet" : $"Claude: week {week.Percent}%{(string.IsNullOrEmpty(weekReset) ? "" : $"\nResets in {weekReset}")}");
+        }
         var lines = new List<string> { summary is null ? "TokenWidget: no usage yet" : $"Claude: {summary.TrayLine()}" };
         if (summary?.Main.FirstOrDefault() is { } first && first.ShortReset(Model.Now) is { Length: > 0 } reset)
             lines.Add($"{first.Title} resets in {reset}");
@@ -166,6 +218,10 @@ public partial class App : Application
     {
         _quitting = true;
         WidgetServer.Unregister();
+        _label?.Dispose();
+        _label = null;
+        _weekTray?.Dispose();
+        _weekTray = null;
         _tray?.Dispose();
         _tray = null;
         _credentialsWatcher?.Dispose();

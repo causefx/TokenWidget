@@ -53,6 +53,33 @@
                 <TextBlock
                     Margin="{StaticResource GroupHeaderMargin}"
                     Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Text="Taskbar"
+                    ui:GridProbe.Area="page"
+                    ui:GridProbe.Name="taskbar" />
+                <StackPanel Spacing="{StaticResource SpaceXs}" ui:GridProbe.Area="page" ui:GridProbe.Name="taskbar-cards">
+                    <toolkit:SettingsCard Description="Session and week next to the tray, or above it when the taskbar is on the side of the screen." Header="Usage on the taskbar">
+                        <toolkit:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE75B;" />
+                        </toolkit:SettingsCard.HeaderIcon>
+                        <ToggleSwitch x:Name="LabelSwitch" Toggled="OnTaskbarToggled" />
+                    </toolkit:SettingsCard>
+                    <toolkit:SettingsCard Description="The TokenWidget tray icon shows the session. This adds a second icon for the week." Header="Week in its own tray icon">
+                        <toolkit:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE787;" />
+                        </toolkit:SettingsCard.HeaderIcon>
+                        <ToggleSwitch x:Name="WeekIconSwitch" Toggled="OnTaskbarToggled" />
+                    </toolkit:SettingsCard>
+                    <toolkit:SettingsCard Description="Windows hides new tray icons behind the arrow. Turn on TokenWidget under Other system tray icons." Header="Keep the icons on the taskbar">
+                        <toolkit:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE8A7;" />
+                        </toolkit:SettingsCard.HeaderIcon>
+                        <Button Click="OnOpenTaskbarSettings" Content="Taskbar settings" />
+                    </toolkit:SettingsCard>
+                </StackPanel>
+
+                <TextBlock
+                    Margin="{StaticResource GroupHeaderMargin}"
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
                     Text="Widgets board"
                     ui:GridProbe.Area="page"
                     ui:GridProbe.Name="widgets" />

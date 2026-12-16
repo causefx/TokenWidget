@@ -48,6 +48,8 @@ public sealed partial class SettingsPage : Page
         foreach (var minutes in Intervals) IntervalBox.Items.Add(new ComboBoxItem { Content = $"{minutes} minutes", Tag = minutes });
         IntervalBox.SelectedIndex = Math.Max(0, Array.IndexOf(Intervals, Prefs.Current.RefreshMinutes));
 
+        LabelSwitch.IsOn = Prefs.Current.TaskbarLabel;
+        WeekIconSwitch.IsOn = Prefs.Current.WeekTrayIcon;
         LoginSwitch.IsOn = LoginItem.IsOn;
         LoginSwitch.IsEnabled = !AppPaths.IsOverridden;
 
@@ -71,6 +73,18 @@ public sealed partial class SettingsPage : Page
         LoginItem.Set(LoginSwitch.IsOn);
     }
 
+    private void OnTaskbarToggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        Prefs.Current.TaskbarLabel = LabelSwitch.IsOn;
+        Prefs.Current.WeekTrayIcon = WeekIconSwitch.IsOn;
+        if (!AppPaths.IsOverridden) Prefs.Current.Save();
+        App.ApplyTaskbarPrefs();
+    }
+
+    private void OnOpenTaskbarSettings(object sender, RoutedEventArgs e) =>
+        Process.Start(new ProcessStartInfo("ms-settings:taskbar") { UseShellExecute = true });
+
     private void OnOpenClaudeFolder(object sender, RoutedEventArgs e)
     {
         var folder = ClaudeCredentialsFile.ConfigFolder();
@@ -92,6 +106,7 @@ public sealed partial class SettingsPage : Page
         if (!AppPaths.IsOverridden) Prefs.Current.Save();
         Theme.ApplyAccent(id);
         App.MainWindow.ReapplyAccent();
+        App.UpdateTaskbar();
     }
 
     private void OnOpenDataFolder(object sender, RoutedEventArgs e) =>

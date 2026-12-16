@@ -81,7 +81,7 @@ public static class BarImage
         return px >= x0 && px <= x1 && dx * dx + dy * dy <= r * r;
     }
 
-    private static byte[] Png(byte[] rgba, int width, int height)
+    internal static byte[] Png(byte[] rgba, int width, int height)
     {
         using var raw = new MemoryStream();
         using (var z = new ZLibStream(raw, CompressionLevel.SmallestSize, leaveOpen: true))

@@ -1,0 +1,276 @@
+using System.Runtime.InteropServices;
+
+namespace TokenWidget.UI;
+
+/// Session and week drawn on the taskbar itself: left of the tray on a horizontal taskbar,
+/// above it on a vertical one. Windows 11 has no API for this (deskbands are gone), so it is a
+/// borderless layered window owned by the taskbar, which keeps it above the taskbar in z-order.
+///
+/// An owner in another process (Explorer) joins the two threads' input queues, so the window lives
+/// on its own thread that only draws: a busy UI thread here can never make the taskbar wait.
+/// It hides when there is nothing to show, when an app is full screen, and while an auto-hide
+/// taskbar is out of sight. It checks where the taskbar and the tray are once a second.
+internal sealed unsafe partial class TaskbarLabel : IDisposable
+{
+    public sealed record Content(IReadOnlyList<TaskbarItem> Items, TaskbarPalette Palette);
+
+    private static TaskbarLabel? _live;           // one label per process; the window procedure finds it here
+    private readonly Thread _thread;
+    private readonly ManualResetEventSlim _ready = new();
+    private Content? _content;
+    private nint _hwnd, _owner;
+    private bool _hover, _shown;
+    private (int X, int Y, int W, int H, object? Key) _last;
+    private PixelCanvas? _art;
+
+    /// Left click. Runs on the label's thread: hand it to the UI thread.
+    public Action? Open { get; set; }
+
+    /// Right click, at a screen point. Runs on the label's thread.
+    public Action<int, int>? Menu { get; set; }
+
+    public TaskbarLabel()
+    {
+        _live = this;
+        _thread = new Thread(Run) { IsBackground = true, Name = "Taskbar label" };
+        _thread.SetApartmentState(ApartmentState.STA);
+        _thread.Start();
+        _ready.Wait(TimeSpan.FromSeconds(5));
+    }
+
+    /// What to show; null or no items hides the label. Any thread.
+    public void Show(Content? content)
+    {
+        Volatile.Write(ref _content, content);
+        if (_hwnd != 0) PostMessageW(_hwnd, WM_APP_UPDATE, 0, 0);
+    }
+
+    public void Dispose()
+    {
+        if (_hwnd != 0) PostMessageW(_hwnd, WM_CLOSE, 0, 0);
+        _thread.Join(TimeSpan.FromSeconds(2));
+    }
+
+    private void Run()
+    {
+        var instance = GetModuleHandleW(null);
+        fixed (char* name = "TokenWidgetTaskbarLabel")
+        {
+            var wc = new WNDCLASSEXW { cbSize = (uint)sizeof(WNDCLASSEXW), lpfnWndProc = &WndProc, hInstance = instance, lpszClassName = name, hCursor = LoadCursorW(0, IDC_ARROW) };
+            RegisterClassExW(in wc);
+            _owner = FindWindowW("Shell_TrayWnd", null);
+            // WS_POPUP with an owner: an owned window always sits above its owner.
+            _hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, name, null, WS_POPUP,
+                0, 0, 0, 0, _owner, 0, instance, 0);
+        }
+        _ready.Set();
+        if (_hwnd == 0) { AgentLog.Line($"TASKBAR label window failed: {Marshal.GetLastPInvokeError()}"); return; }
+        SetTimer(_hwnd, 1, 1000, 0);
+
+        MSG msg;
+        while (GetMessageW(&msg, 0, 0, 0) > 0)
+        {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        _art?.Dispose();
+    }
+
+    [UnmanagedCallersOnly]
+    private static nint WndProc(nint hwnd, uint message, nint wParam, nint lParam)
+    {
+        try
+        {
+            if (_live is { } label && label.OnMessage(hwnd, message)) return message == WM_MOUSEACTIVATE ? MA_NOACTIVATE : 0;
+        }
+        catch (Exception e) { AgentLog.Line($"TASKBAR label failed: {e}"); }
+        return DefWindowProcW(hwnd, message, wParam, lParam);
+    }
+
+    private bool OnMessage(nint hwnd, uint message)
+    {
+        switch (message)
+        {
+            case WM_TIMER or WM_APP_UPDATE or WM_SETTINGCHANGE or WM_DISPLAYCHANGE:
+                Place(hwnd, force: message != WM_TIMER);
+                return true;
+            case WM_MOUSEMOVE when !_hover:
+                _hover = true;
+                var track = new TRACKMOUSEEVENT { cbSize = (uint)sizeof(TRACKMOUSEEVENT), dwFlags = TME_LEAVE, hwndTrack = hwnd };
+                TrackMouseEvent(ref track);
+                Place(hwnd, force: true);
+                return true;
+            case WM_MOUSELEAVE:
+                _hover = false;
+                Place(hwnd, force: true);
+                return true;
+            case WM_LBUTTONUP:
+                Open?.Invoke();
+                return true;
+            case WM_RBUTTONUP:
+                GetCursorPos(out var point);
+                Menu?.Invoke(point.X, point.Y);
+                return true;
+            case WM_MOUSEACTIVATE:
+                return true;
+            case WM_CLOSE:
+                DestroyWindow(hwnd);
+                return true;
+            case WM_DESTROY:
+                PostQuitMessage(0);
+                return true;
+        }
+        return false;
+    }
+
+    /// Finds the taskbar and the tray, and draws the label next to the tray, or hides it.
+    private void Place(nint hwnd, bool force)
+    {
+        var content = Volatile.Read(ref _content);
+        var taskbar = FindWindowW("Shell_TrayWnd", null);
+        if (content is not { Items.Count: > 0 } || taskbar == 0 || FullScreenAppRunning()) { Hide(hwnd); return; }
+
+        // Explorer restarted: a new taskbar window. Own that one instead.
+        if (taskbar != _owner)
+        {
+            _owner = taskbar;
+            SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, taskbar);
+        }
+
+        GetWindowRect(taskbar, out var bar);
+        var monitor = MonitorFromWindow(taskbar, 2 /* MONITOR_DEFAULTTONEAREST */);
+        var info = new MONITORINFO { cbSize = (uint)sizeof(MONITORINFO) };
+        GetMonitorInfoW(monitor, ref info);
+        var vertical = bar.Height > bar.Width;
+        // An auto-hide taskbar slides off the screen: only a sliver stays on it.
+        var onScreen = vertical
+            ? Math.Min(bar.Right, info.rcMonitor.Right) - Math.Max(bar.Left, info.rcMonitor.Left)
+            : Math.Min(bar.Bottom, info.rcMonitor.Bottom) - Math.Max(bar.Top, info.rcMonitor.Top);
+        var thickness = vertical ? bar.Width : bar.Height;
+        if (onScreen < thickness - 2) { Hide(hwnd); return; }
+
+        var tray = FindWindowExW(taskbar, 0, "TrayNotifyWnd", null);
+        RECT area = bar;
+        if (tray != 0) GetWindowRect(tray, out area);
+        else if (vertical) area.Top = bar.Bottom;
+        else area.Left = bar.Right;
+
+        var scale = GetDpiForWindow(taskbar) / 96f;
+        var key = (content, vertical, scale, thickness, _hover);
+        if (_art is null || force || !Equals(_last.Key, key))
+        {
+            _art?.Dispose();
+            _art = TaskbarArt.Label(content.Items, content.Palette, vertical, scale, thickness, _hover);
+        }
+        var gap = (int)MathF.Round(8 * scale);
+        int w = _art.Width, h = _art.Height;
+        var x = vertical ? bar.Left + (bar.Width - w) / 2 : area.Left - gap - w;
+        var y = vertical ? area.Top - gap - h : bar.Top + (bar.Height - h) / 2;
+
+        // Never over the app buttons: on a full taskbar there is no room, so stay hidden.
+        var tasks = FindWindowExW(taskbar, 0, "ReBarWindow32", null);
+        if (tasks != 0 && GetWindowRect(tasks, out var apps) && apps.Width > 0 && apps.Height > 0)
+        {
+            var overlaps = vertical ? y < apps.Bottom && y + h > apps.Top : x < apps.Right && x + w > apps.Left;
+            if (overlaps) { Hide(hwnd); return; }
+        }
+
+        if (!force && _shown && _last.X == x && _last.Y == y && _last.W == w && _last.H == h && Equals(_last.Key, key)) return;
+        _last = (x, y, w, h, key);
+        Draw(hwnd, _art, x, y);
+        if (!_shown) { ShowWindow(hwnd, SW_SHOWNOACTIVATE); _shown = true; }
+    }
+
+    private void Hide(nint hwnd)
+    {
+        if (!_shown) return;
+        ShowWindow(hwnd, SW_HIDE);
+        _shown = false;
+        _hover = false;
+    }
+
+    /// Copies the premultiplied pixels into a DIB and hands them to the layered window.
+    private static void Draw(nint hwnd, PixelCanvas art, int x, int y)
+    {
+        var header = new Win32.BITMAPINFOHEADER
+        {
+            biSize = (uint)sizeof(Win32.BITMAPINFOHEADER), biWidth = art.Width, biHeight = -art.Height, biPlanes = 1, biBitCount = 32,
+        };
+        var screen = Win32.GetDC(0);
+        var dc = Win32.CreateCompatibleDC(screen);
+        var bitmap = Win32.CreateDIBSection(dc, ref header, 0, out var bits, 0, 0);
+        var old = Win32.SelectObject(dc, bitmap);
+        try
+        {
+            Buffer.MemoryCopy(art.Pixels, (void*)bits, art.Width * art.Height * 4, art.Width * art.Height * 4);
+            var position = new POINT { X = x, Y = y };
+            var size = new SIZE { Width = art.Width, Height = art.Height };
+            var source = new POINT();
+            var blend = new BLENDFUNCTION { BlendOp = 0, SourceConstantAlpha = 255, AlphaFormat = 1 /* AC_SRC_ALPHA */ };
+            UpdateLayeredWindow(hwnd, screen, &position, &size, dc, &source, 0, &blend, 2 /* ULW_ALPHA */);
+        }
+        finally
+        {
+            Win32.SelectObject(dc, old);
+            Win32.DeleteObject(bitmap);
+            Win32.DeleteDC(dc);
+            Win32.ReleaseDC(0, screen);
+        }
+    }
+
+    /// A full-screen app or a presentation: the taskbar is out of the way, so the label is too.
+    private static bool FullScreenAppRunning() =>
+        SHQueryUserNotificationState(out var state) == 0 && state is 2 or 3 or 4;   // BUSY, D3D_FULL_SCREEN, PRESENTATION_MODE
+
+    private const uint WS_POPUP = 0x80000000;
+    private const uint WS_EX_LAYERED = 0x80000, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x8000000, WS_EX_TOPMOST = 0x8;
+    private const uint WM_DESTROY = 0x2, WM_CLOSE = 0x10, WM_SETTINGCHANGE = 0x1A, WM_DISPLAYCHANGE = 0x7E, WM_TIMER = 0x113;
+    private const uint WM_MOUSEMOVE = 0x200, WM_LBUTTONUP = 0x202, WM_RBUTTONUP = 0x205, WM_MOUSELEAVE = 0x2A3, WM_MOUSEACTIVATE = 0x21;
+    private const uint WM_APP_UPDATE = 0x8001, TME_LEAVE = 0x2;
+    private const int SW_HIDE = 0, SW_SHOWNOACTIVATE = 4, GWLP_HWNDPARENT = -8;
+    private const nint MA_NOACTIVATE = 3, IDC_ARROW = 32512;
+
+    [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; public readonly int Width => Right - Left; public readonly int Height => Bottom - Top; }
+    [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] private struct SIZE { public int Width, Height; }
+    [StructLayout(LayoutKind.Sequential)] private struct BLENDFUNCTION { public byte BlendOp, BlendFlags, SourceConstantAlpha, AlphaFormat; }
+    [StructLayout(LayoutKind.Sequential)] private struct MONITORINFO { public uint cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
+    [StructLayout(LayoutKind.Sequential)] private struct TRACKMOUSEEVENT { public uint cbSize, dwFlags; public nint hwndTrack; public uint dwHoverTime; }
+    [StructLayout(LayoutKind.Sequential)] private struct MSG { public nint hwnd; public uint message; public nint wParam, lParam; public uint time; public POINT pt; public uint lPrivate; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WNDCLASSEXW
+    {
+        public uint cbSize, style;
+        public delegate* unmanaged<nint, uint, nint, nint, nint> lpfnWndProc;
+        public int cbClsExtra, cbWndExtra;
+        public nint hInstance, hIcon, hCursor, hbrBackground;
+        public char* lpszMenuName, lpszClassName;
+        public nint hIconSm;
+    }
+
+    [LibraryImport("kernel32.dll", StringMarshalling = StringMarshalling.Utf16)] private static partial nint GetModuleHandleW(string? name);
+    [LibraryImport("user32.dll")] private static partial ushort RegisterClassExW(in WNDCLASSEXW wc);
+    [LibraryImport("user32.dll", SetLastError = true)] private static partial nint CreateWindowExW(uint exStyle, char* className, char* windowName, uint style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint param);
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool DestroyWindow(nint hwnd);
+    [LibraryImport("user32.dll")] private static partial nint DefWindowProcW(nint hwnd, uint message, nint wParam, nint lParam);
+    [LibraryImport("user32.dll")] private static partial int GetMessageW(MSG* msg, nint hwnd, uint min, uint max);
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool TranslateMessage(MSG* msg);
+    [LibraryImport("user32.dll")] private static partial nint DispatchMessageW(MSG* msg);
+    [LibraryImport("user32.dll")] private static partial void PostQuitMessage(int code);
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool PostMessageW(nint hwnd, uint message, nint wParam, nint lParam);
+    [LibraryImport("user32.dll")] private static partial nuint SetTimer(nint hwnd, nuint id, uint ms, nint callback);
+    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)] private static partial nint FindWindowW(string className, string? windowName);
+    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)] private static partial nint FindWindowExW(nint parent, nint after, string className, string? windowName);
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool GetWindowRect(nint hwnd, out RECT rect);
+    [LibraryImport("user32.dll")] private static partial uint GetDpiForWindow(nint hwnd);
+    [LibraryImport("user32.dll")] private static partial nint MonitorFromWindow(nint hwnd, uint flags);
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool GetMonitorInfoW(nint monitor, ref MONITORINFO info);
+    [LibraryImport("user32.dll")] private static partial nint SetWindowLongPtrW(nint hwnd, int index, nint value);
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool ShowWindow(nint hwnd, int command);
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool UpdateLayeredWindow(nint hwnd, nint screenDc, POINT* position, SIZE* size, nint sourceDc, POINT* source, uint key, BLENDFUNCTION* blend, uint flags);
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool TrackMouseEvent(ref TRACKMOUSEEVENT track);
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool GetCursorPos(out POINT point);
+    [LibraryImport("user32.dll")] private static partial nint LoadCursorW(nint instance, nint name);
+    [LibraryImport("shell32.dll")] private static partial int SHQueryUserNotificationState(out int state);
+}

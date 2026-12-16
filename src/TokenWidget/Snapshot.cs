@@ -1,3 +1,4 @@
+using TokenWidget.Core.Usage;
 using TokenWidget.UI;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
@@ -41,8 +42,85 @@ public static class Snapshot
                 await CaptureAsync(window, Path.Combine(dir, $"{page}-{mode}.png"));
             }
         }
+        if (only is null || only.Contains("taskbar"))
+        {
+            foreach (var dark in new[] { false, true }) WriteTaskbarSheet(model, dark, Path.Combine(dir, $"taskbar-{(dark ? "dark" : "light")}.png"));
+        }
         AgentLog.Line($"SNAPSHOT done {dir}");
         AgentLog.Exit(0);
+    }
+
+    /// The tray icons and the taskbar label live outside the window, so they are drawn onto a
+    /// taskbar-colored sheet: icons at 100-200 % scale for 42 / 68 / 91 / 100 %, the 16 px ones
+    /// again at 4x, then the label on a horizontal and a vertical taskbar at 100 % and 150 %.
+    private static void WriteTaskbarSheet(AppModel model, bool dark, string path)
+    {
+        var palette = new TaskbarPalette(dark, dark ? 0xFF99C9FFu : 0xFF005FB8u);
+        var bar = dark ? 0xFF1C1C1Cu : 0xFFEEEEEEu;
+        using var sheet = new PixelCanvas(720, 520);
+        sheet.Clear(dark ? 0xFF2B2B2Bu : 0xFFF9F9F9u);
+        (int Percent, Severity Severity)[] values = [(42, Severity.Normal), (68, Severity.Warning), (91, Severity.Critical), (100, Severity.Critical)];
+
+        var x = 16;
+        foreach (var size in new[] { 16, 20, 24, 32 })
+        {
+            sheet.FillRoundRect(x - 4, 12, values.Length * (size + 8) + 4, size + 8, 4, bar);
+            foreach (var (percent, severity) in values)
+            {
+                using var glyph = TaskbarArt.TrayGlyph(percent, percent, severity, palette, size);
+                Blit(sheet, glyph, x, 16);
+                x += size + 8;
+            }
+            x += 24;
+        }
+        x = 16;
+        foreach (var (percent, severity) in values)
+        {
+            using var glyph = TaskbarArt.TrayGlyph(percent, percent, severity, palette, 16);
+            sheet.FillRoundRect(x, 64, 64, 64, 4, bar);
+            Blit(sheet, glyph, x, 64, zoom: 4);
+            x += 80;
+        }
+
+        var items = TaskbarArt.Items(model.Summary);
+        var y = 148;
+        foreach (var scale in new[] { 1f, 1.5f })
+        {
+            var thickness = 48 * scale;
+            sheet.FillRoundRect(16, y, 400, thickness, 0, bar);
+            using var label = TaskbarArt.Label(items, palette, vertical: false, scale, thickness, hover: false);
+            Blit(sheet, label, 400 - label.Width, y + (int)(thickness - label.Height) / 2);
+            y += (int)thickness + 16;
+        }
+        x = 440;
+        foreach (var scale in new[] { 1f, 1.5f })
+        {
+            var thickness = 48 * scale;
+            sheet.FillRoundRect(x, 148, thickness, 340, 0, bar);
+            using var label = TaskbarArt.Label(items, palette, vertical: true, scale, thickness, hover: scale > 1);
+            Blit(sheet, label, x + (int)(thickness - label.Width) / 2, 148 + 340 - 16 - label.Height);
+            x += (int)thickness + 32;
+        }
+        File.WriteAllBytes(path, Widgets.BarImage.Png(sheet.ToRgba(), sheet.Width, sheet.Height));
+        AgentLog.Line($"SNAPSHOT {path}");
+    }
+
+    /// Draws one premultiplied canvas over another, optionally magnified (nearest pixel).
+    private static unsafe void Blit(PixelCanvas target, PixelCanvas source, int left, int top, int zoom = 1)
+    {
+        target.Flush();
+        source.Flush();
+        for (var y = 0; y < source.Height * zoom; y++)
+        for (var x = 0; x < source.Width * zoom; x++)
+        {
+            int tx = left + x, ty = top + y;
+            if (tx < 0 || ty < 0 || tx >= target.Width || ty >= target.Height) continue;
+            var s = source.Pixels[(y / zoom) * source.Width + x / zoom];
+            var d = target.Pixels[ty * target.Width + tx];
+            var inverse = 255 - (s >> 24);
+            uint Channel(int shift) => Math.Min(255, ((s >> shift) & 0xFF) + (((d >> shift) & 0xFF) * inverse + 127) / 255);
+            target.Pixels[ty * target.Width + tx] = (Channel(24) << 24) | (Channel(16) << 16) | (Channel(8) << 8) | Channel(0);
+        }
     }
 
     /// Captures the real window with PrintWindow(PW_RENDERFULLCONTENT), so Mica, the title bar,

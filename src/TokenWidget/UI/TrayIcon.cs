@@ -12,8 +12,13 @@ internal sealed unsafe partial class TrayIcon : IDisposable
     private const uint NIN_SELECT = 0x400, NIN_KEYSELECT = 0x401, WM_CONTEXTMENU = 0x7B;
     private readonly MessageWindow _window = new(messageOnly: false);   // must see "TaskbarCreated"
     private readonly uint _taskbarCreated = RegisterWindowMessageW("TaskbarCreated");
-    private readonly nint _icon;
+    private readonly nint _appIcon;
+    private readonly uint _id;
+    private nint _icon, _drawn;
     private string _tip;
+
+    /// The taskbar's theme or accent changed (WM_SETTINGCHANGE): redraw what is drawn for it.
+    public Action? SettingChanged { get; set; }
 
     /// Left click or Enter on the icon.
     public Action? Open { get; set; }
@@ -21,10 +26,14 @@ internal sealed unsafe partial class TrayIcon : IDisposable
     /// Right-click menu, built when it opens. A null action draws a separator; a label alone draws a disabled line.
     public Func<List<(string Label, Action? Run, bool Enabled)>>? Menu { get; set; }
 
-    public TrayIcon(string icoPath, string tip)
+    /// The size Windows draws tray icons at, in pixels.
+    public static int IconSize => GetSystemMetricsForDpi(49 /* SM_CXSMICON */, GetDpiForSystem());
+
+    /// id: one per icon of this app (1, 2, ...). Windows remembers "show on the taskbar" per id.
+    public TrayIcon(string icoPath, string tip, uint id = 1)
     {
-        var size = GetSystemMetricsForDpi(49 /* SM_CXSMICON */, GetDpiForSystem());
-        _icon = LoadImageW(0, icoPath, 1 /* IMAGE_ICON */, size, size, 0x10 /* LR_LOADFROMFILE */);
+        _id = id;
+        _appIcon = _icon = LoadImageW(0, icoPath, 1 /* IMAGE_ICON */, IconSize, IconSize, 0x10 /* LR_LOADFROMFILE */);
         _tip = tip;
         _window.Handler = OnMessage;
         Add();
@@ -47,9 +56,20 @@ internal sealed unsafe partial class TrayIcon : IDisposable
         Shell_NotifyIconW(NIM_MODIFY, ref data);
     }
 
+    /// A drawn icon (the tray takes ownership and destroys the previous one), or 0 for the app icon.
+    public void SetIcon(nint icon)
+    {
+        var previous = _drawn;
+        _drawn = icon;
+        _icon = icon != 0 ? icon : _appIcon;
+        var data = Data(NIF_ICON);
+        Shell_NotifyIconW(NIM_MODIFY, ref data);
+        if (previous != 0) DestroyIcon(previous);
+    }
+
     private NOTIFYICONDATAW Data(uint flags)
     {
-        var data = new NOTIFYICONDATAW { cbSize = (uint)sizeof(NOTIFYICONDATAW), hWnd = _window.Handle, uID = 1, uFlags = flags, uCallbackMessage = WM_TRAY, hIcon = _icon };
+        var data = new NOTIFYICONDATAW { cbSize = (uint)sizeof(NOTIFYICONDATAW), hWnd = _window.Handle, uID = _id, uFlags = flags, uCallbackMessage = WM_TRAY, hIcon = _icon };
         var text = _tip.AsSpan();
         text[..Math.Min(text.Length, 127)].CopyTo(new Span<char>(data.szTip, 128));
         return data;
@@ -58,6 +78,7 @@ internal sealed unsafe partial class TrayIcon : IDisposable
     private bool OnMessage(uint message, nint wParam, nint lParam)
     {
         if (message == _taskbarCreated) { Add(); return true; }    // Explorer restarted
+        if (message == 0x1A /* WM_SETTINGCHANGE */) { SettingChanged?.Invoke(); return false; }
         if (message != WM_TRAY) return false;
         switch ((uint)(lParam & 0xFFFF))
         {
@@ -71,7 +92,8 @@ internal sealed unsafe partial class TrayIcon : IDisposable
         return true;
     }
 
-    private void ShowMenu(int x, int y)
+    /// The right-click menu at a screen point (the taskbar label shows it too). UI thread.
+    public void ShowMenu(int x, int y)
     {
         var items = Menu?.Invoke() ?? [];
         var menu = CreatePopupMenu();
@@ -92,7 +114,8 @@ internal sealed unsafe partial class TrayIcon : IDisposable
     {
         var data = Data(0);
         Shell_NotifyIconW(NIM_DELETE, ref data);
-        DestroyIcon(_icon);
+        DestroyIcon(_appIcon);
+        if (_drawn != 0) DestroyIcon(_drawn);
         _window.Dispose();
     }
 
