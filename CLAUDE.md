@@ -38,7 +38,7 @@ the tray, and a Widgets board widget. Local SQLite database of fetched answers, 
 - Lightweight: the csproj drops the Windows App SDK components the app never calls (AI, ML with onnxruntime and DirectML, Search, DWriteCore) and every language but English. Before using a new Windows App SDK API, check its component is not in that list. Debug symbols go to `<publish folder>-symbols`, not into the release.
 - Releases are unsigned (SmartScreen warns). The widget needs package identity: a release carries the sparse package in `WidgetPackage\` (`tools/stage-widget-package.ps1`), and Settings > Widgets board registers it from the data folder in Developer Mode (`Widgets/WidgetSetup.cs`). Signing would let it register without Developer Mode.
 - `APP_UPDATE_SOURCE=github` checks the real GitHub releases from a test run (the log says `UPDATE checked`).
-- Test the whole loop without GitHub: pack two versions with `RELEASE_DIR` set, install the older `Setup.exe --silent` with `APP_STORE` (a %TEMP% file), `APP_UPDATE_SOURCE=<packages folder>` and `APP_UPDATE_APPLY=1` in the environment, start it, and it updates itself. `Update.exe --uninstall --silent` removes it.
+- Test the whole loop without GitHub: pack two versions with `RELEASE_DIR` set, install the older `Setup.exe --silent` with `APP_STORE` (a %TEMP% file), `APP_UPDATE_SOURCE=<packages folder>` and `APP_UPDATE_APPLY=1` in the environment, start it, and it updates itself. `Update.exe --uninstall --silent` removes it, and with it the Start menu's `TokenWidget.lnk`, which `build.ps1`'s dev install shares: run `build.ps1` again (or recreate the shortcut) afterwards.
 
 ## Layout
 
