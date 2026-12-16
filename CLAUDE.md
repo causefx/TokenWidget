@@ -16,6 +16,8 @@ the tray, and a Widgets board widget. Local SQLite database of fetched answers, 
 
 - The board only lists providers with package identity. `Package/AppxManifest.xml` is a sparse package pointing at the installed exe; `tools/register-widget.ps1` stages and registers it (needs Developer Mode). `-Unregister` removes it.
 - `Widgets/UsageWidgetProvider.cs` is the COM class (CLSID in the manifest and in `ClassId` must match); `WidgetServer` registers it at launch when the process has identity. The board starts `TokenWidget.exe -RegisterProcessAsComServer` when the app is not running: that start stays in the tray.
+- COM ignores the class registered by a copy it did not start (activation fails with `0x80080005`, "Error adding your widget"). So when the board starts a copy while one runs, `Program.Main` hands over: the running copy quits and the board's copy takes its place. Keep that handover in the single-instance code.
+- Test the COM path without the board: `Invoke-CommandInDesktopPackage` runs a process in the package context, where `CoCreateInstance` of the CLSID with the `IWidgetProvider` IID must return 0. From outside the package only `IUnknown` works.
 - Cards are built whole in `WidgetCards.cs` (Adaptive Cards 1.5, no `${}` binding); bars are PNG data URIs from `BarImage.cs`.
 - `build.ps1` keeps `%LOCALAPPDATA%\Programs\TokenWidget\Package` (robocopy /XD), so a rebuild keeps the widget registered. Re-run `register-widget.ps1` after changing the package manifest.
 
