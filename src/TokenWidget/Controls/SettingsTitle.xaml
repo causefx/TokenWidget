@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A settings pane's title as Windows Settings writes it: "Settings › Taskbar", the parent in the
+     secondary text color. Keeps the Usage pane under Settings apart from the Usage page. -->
+<UserControl
+    x:Class="TokenWidget.Controls.SettingsTitle"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel Orientation="Horizontal" Spacing="{StaticResource SpaceMd}">
+        <TextBlock
+            VerticalAlignment="Center"
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            Style="{StaticResource TitleTextBlockStyle}"
+            Text="Settings" />
+        <FontIcon
+            VerticalAlignment="Center"
+            FontSize="{StaticResource SpaceLg}"
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            Glyph="&#xE76C;" />
+        <TextBlock
+            VerticalAlignment="Center"
+            Style="{StaticResource TitleTextBlockStyle}"
+            Text="{x:Bind Section, Mode=OneWay}" />
+    </StackPanel>
+</UserControl>

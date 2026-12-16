@@ -1,4 +1,5 @@
 using System.Text.Json;
+using TokenWidget.Controls;
 using TokenWidget.Core.Usage;
 using TokenWidget.Pages;
 using TokenWidget.UI;
@@ -170,9 +171,25 @@ public static partial class SelfTest
             var shortcut = button.KeyboardAccelerators.Count > 0 || !string.IsNullOrEmpty(button.KeyboardAcceleratorTextOverride);
             Check($"command '{button.Label}' has a label and a shortcut", !string.IsNullOrEmpty(button.Label) && shortcut);
         }
+        // Settings sits under the pages with one pane per group, not in the footer.
+        var nav = Find<NavigationView>(window.RootElement).First();
+        var settingsItem = nav.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => i.Tag as string == SettingsSections.ParentId);
+        Check("Settings is in the menu under the pages, with a pane for each group",
+            !nav.IsSettingsVisible && settingsItem is not null && nav.MenuItems.IndexOf(settingsItem) == Enum.GetValues<SidebarPage>().Length
+            && settingsItem.MenuItems.OfType<NavigationViewItem>().Select(i => i.Tag as string).SequenceEqual(SettingsSections.All.Select(s => s.Id)));
+        foreach (var section in SettingsSections.All)
+        {
+            window.Show(section.Id);
+            await Task.Delay(300);
+            Check($"Settings pane {section.Id} opens with its title", window.ShownSettings == section
+                && Find<SettingsTitle>(window.RootElement).Any(t => t.Section == section.Title) && settingsItem?.IsExpanded == true,
+                window.ShownSettings?.Id ?? "no pane");
+        }
         window.Show("settings");
         await Task.Delay(300);
-        Check("Settings opens", Find<SettingsPage>(window.RootElement).Any());
+        Check("Settings opens on its first pane", window.ShownSettings == SettingsSections.All[0]);
+        window.Show("settings-colors");
+        await Task.Delay(300);
         Check("Settings has the usage colors and levels", Find<ComboBox>(window.RootElement).Any(b => b.Name == "ColorsBox" && b.Items.Count == UsageColors.Presets.Length)
             && Find<NumberBox>(window.RootElement).Any(b => b.Name == "WarningBox" && b.Value == 60)
             && Find<NumberBox>(window.RootElement).Any(b => b.Name == "CriticalBox" && b.Value == 85));
@@ -195,7 +212,7 @@ public static partial class SelfTest
         await Task.Delay(500);
         var ring = Find<ProgressRing>(window.RootElement).FirstOrDefault()?.Foreground as SolidColorBrush;
         Check("the usage rings take the preset", ring?.Color == neonColor, $"{ring?.Color}, want {neonColor}");
-        window.Show("settings");
+        window.Show("settings-colors");
         await Task.Delay(300);
         Find<ComboBox>(window.RootElement).First(b => b.Name == "ColorsBox").SelectedIndex = 0;
         await Task.Delay(300);
@@ -207,6 +224,8 @@ public static partial class SelfTest
         warningBox.Value = 60;
         criticalBox.Value = 85;
         Check("the colors and levels go back to Windows, 60 and 85", Prefs.Current.UsageColors == UsageColors.WindowsId && UsageColors.Thresholds == UsageThresholds.Default);
+        window.Show("settings-taskbar");
+        await Task.Delay(300);
         Find<CommunityToolkit.WinUI.Controls.SettingsExpander>(window.RootElement).First(x => x.Name == "LabelExpander").IsExpanded = true;
         await Task.Delay(300);
         Check("Settings has the label look choices", new[] { "LabelStyleBox", "LabelShowBox", "LabelNamesBox", "LabelSizeBox" }
@@ -220,13 +239,19 @@ public static partial class SelfTest
             $"{Prefs.Current.LabelStyle}, preview {ringsWidth} -> {preview.Width}");
         styleBox.SelectedIndex = 0;
         await Task.Delay(200);
+        Check("Settings has the taskbar switches", Find<TextBlock>(window.RootElement).Any(t => t.Text == "Usage on the taskbar")
+            && Find<TextBlock>(window.RootElement).Any(t => t.Text == "Week in its own tray icon"));
+        window.Show("settings-about");
+        await Task.Delay(300);
         var updates = Find<CommunityToolkit.WinUI.Controls.SettingsCard>(window.RootElement).FirstOrDefault(c => c.Name == "UpdatesCard");
         Check("Settings shows the version and whether it updates", updates?.Description is string d && d.StartsWith("Version ", StringComparison.Ordinal) && d.Contains("test runs", StringComparison.Ordinal),
             updates?.Description?.ToString() ?? "no card");
+        window.Show("settings-widgets");
+        await Task.Delay(300);
         var widgetCard = Find<CommunityToolkit.WinUI.Controls.SettingsCard>(window.RootElement).FirstOrDefault(c => c.Name == "WidgetCard");
         Check("Settings says how to get the widget", widgetCard?.Description is string w && w.Length > 0, widgetCard?.Description?.ToString() ?? "no card");
-        Check("Settings has the taskbar switches", Find<TextBlock>(window.RootElement).Any(t => t.Text == "Usage on the taskbar")
-            && Find<TextBlock>(window.RootElement).Any(t => t.Text == "Week in its own tray icon"));
+        window.Show("settings-usage");
+        await Task.Delay(300);
         Check("Settings shows the Claude Code folder",Find<TextBlock>(window.RootElement).Any(t => t.Text.Contains(".claude", StringComparison.OrdinalIgnoreCase) || t.Text.Contains("CLAUDE_CONFIG_DIR", StringComparison.Ordinal)));
 
         AgentLog.Line(_failures == 0 ? $"SELFTEST PASS {_count} checks" : $"SELFTEST FAIL {_failures} of {_count} checks");

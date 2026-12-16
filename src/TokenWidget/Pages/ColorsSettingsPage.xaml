@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="TokenWidget.Pages.ColorsSettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:TokenWidget.Controls"
+    xmlns:toolkit="using:CommunityToolkit.WinUI.Controls"
+    xmlns:ui="using:TokenWidget.UI">
+
+    <!-- A pane under Settings, like Windows Settings: the title, then one card per setting. -->
+    <ScrollViewer>
+        <!-- The Grid centers the column. A ScrollViewer places a child with MaxWidth by its
+             desired width, so in a maximized window the column slides off the right edge. -->
+        <Grid>
+            <StackPanel
+                MaxWidth="{StaticResource ContentMaxWidth}"
+                Padding="{StaticResource PageMargin}"
+                ui:GridArea.Name="page"
+                ui:GridArea.Inset="{StaticResource SpaceXxl}">
+                <controls:SettingsTitle
+                    Margin="{StaticResource PageHeaderMargin}"
+                    Section="Usage colors"
+                    ui:GridProbe.Area="page"
+                    ui:GridProbe.Name="title" />
+
+                <StackPanel Spacing="{StaticResource SpaceXs}" ui:GridProbe.Area="page" ui:GridProbe.Name="cards">
+                    <toolkit:SettingsExpander
+                        x:Name="ColorsExpander"
+                        Description="Rings and bars in this window, the tray icons, the taskbar, and the widget's bars."
+                        Header="Colors">
+                        <toolkit:SettingsExpander.HeaderIcon>
+                            <FontIcon Glyph="&#xEB05;" />
+                        </toolkit:SettingsExpander.HeaderIcon>
+                        <ComboBox x:Name="ColorsBox" MinWidth="200" SelectionChanged="OnColorsChanged" />
+                        <toolkit:SettingsExpander.Items>
+                            <toolkit:SettingsCard x:Name="NormalCard" Header="Normal">
+                                <Button x:Name="NormalButton" AutomationProperties.Name="Normal color" Tag="0">
+                                    <Border Width="{StaticResource SpaceXxl}" Height="{StaticResource SpaceLg}" Background="{ThemeResource UsageNormalBrush}" CornerRadius="{ThemeResource ControlCornerRadius}" />
+                                </Button>
+                            </toolkit:SettingsCard>
+                            <toolkit:SettingsCard x:Name="WarningCard" Header="Warning">
+                                <Button x:Name="WarningButton" AutomationProperties.Name="Warning color" Tag="1">
+                                    <Border Width="{StaticResource SpaceXxl}" Height="{StaticResource SpaceLg}" Background="{ThemeResource UsageWarningBrush}" CornerRadius="{ThemeResource ControlCornerRadius}" />
+                                </Button>
+                            </toolkit:SettingsCard>
+                            <toolkit:SettingsCard x:Name="CriticalCard" Header="Critical">
+                                <Button x:Name="CriticalButton" AutomationProperties.Name="Critical color" Tag="2">
+                                    <Border Width="{StaticResource SpaceXxl}" Height="{StaticResource SpaceLg}" Background="{ThemeResource UsageCriticalBrush}" CornerRadius="{ThemeResource ControlCornerRadius}" />
+                                </Button>
+                            </toolkit:SettingsCard>
+                        </toolkit:SettingsExpander.Items>
+                    </toolkit:SettingsExpander>
+                    <toolkit:SettingsCard Description="Bars and numbers turn the warning color at this percent." Header="Warning level">
+                        <toolkit:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE7BA;" />
+                        </toolkit:SettingsCard.HeaderIcon>
+                        <NumberBox
+                            x:Name="WarningBox"
+                            MinWidth="120"
+                            AutomationProperties.Name="Warning level, percent"
+                            Maximum="99"
+                            Minimum="1"
+                            SpinButtonPlacementMode="Compact"
+                            ValueChanged="OnLevelChanged" />
+                    </toolkit:SettingsCard>
+                    <toolkit:SettingsCard Description="Bars and numbers turn the critical color at this percent." Header="Critical level">
+                        <toolkit:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE783;" />
+                        </toolkit:SettingsCard.HeaderIcon>
+                        <NumberBox
+                            x:Name="CriticalBox"
+                            MinWidth="120"
+                            AutomationProperties.Name="Critical level, percent"
+                            Maximum="100"
+                            Minimum="2"
+                            SpinButtonPlacementMode="Compact"
+                            ValueChanged="OnLevelChanged" />
+                    </toolkit:SettingsCard>
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</Page>

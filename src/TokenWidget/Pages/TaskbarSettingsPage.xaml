@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="TokenWidget.Pages.TaskbarSettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:TokenWidget.Controls"
+    xmlns:toolkit="using:CommunityToolkit.WinUI.Controls"
+    xmlns:ui="using:TokenWidget.UI">
+
+    <!-- A pane under Settings, like Windows Settings: the title, then one card per setting. -->
+    <ScrollViewer>
+        <!-- The Grid centers the column. A ScrollViewer places a child with MaxWidth by its
+             desired width, so in a maximized window the column slides off the right edge. -->
+        <Grid>
+            <StackPanel
+                MaxWidth="{StaticResource ContentMaxWidth}"
+                Padding="{StaticResource PageMargin}"
+                ui:GridArea.Name="page"
+                ui:GridArea.Inset="{StaticResource SpaceXxl}">
+                <controls:SettingsTitle
+                    Margin="{StaticResource PageHeaderMargin}"
+                    Section="Taskbar"
+                    ui:GridProbe.Area="page"
+                    ui:GridProbe.Name="title" />
+
+                <StackPanel Spacing="{StaticResource SpaceXs}" ui:GridProbe.Area="page" ui:GridProbe.Name="cards">
+                    <toolkit:SettingsCard Description="Session and week next to the tray, or above it when the taskbar is on the side of the screen." Header="Usage on the taskbar">
+                        <toolkit:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE75B;" />
+                        </toolkit:SettingsCard.HeaderIcon>
+                        <ToggleSwitch x:Name="LabelSwitch" Toggled="OnTaskbarToggled" />
+                    </toolkit:SettingsCard>
+                    <toolkit:SettingsExpander
+                        x:Name="LabelExpander"
+                        Description="How the label on the taskbar looks. Open for a preview, what it shows, names, size, and a background."
+                        Header="Label style">
+                        <toolkit:SettingsExpander.HeaderIcon>
+                            <FontIcon Glyph="&#xE771;" />
+                        </toolkit:SettingsExpander.HeaderIcon>
+                        <ComboBox x:Name="LabelStyleBox" MinWidth="200" SelectionChanged="OnLabelLookChanged" />
+                        <toolkit:SettingsExpander.Items>
+                            <!-- The label as it looks now, on the taskbar's color: bottom, then side. -->
+                            <toolkit:SettingsCard x:Name="LabelPreviewCard" ContentAlignment="Left">
+                                <StackPanel Orientation="Horizontal" Spacing="{StaticResource SpaceSm}">
+                                    <Border x:Name="PreviewFlat" Height="48" MinWidth="160" Padding="8,0" VerticalAlignment="Bottom" CornerRadius="{ThemeResource ControlCornerRadius}">
+                                        <Image x:Name="PreviewFlatImage" HorizontalAlignment="Right" VerticalAlignment="Center" Stretch="None" />
+                                    </Border>
+                                    <Border x:Name="PreviewSide" Width="48" MinHeight="120" Padding="0,8" VerticalAlignment="Bottom" CornerRadius="{ThemeResource ControlCornerRadius}">
+                                        <Image x:Name="PreviewSideImage" HorizontalAlignment="Center" VerticalAlignment="Bottom" Stretch="None" />
+                                    </Border>
+                                </StackPanel>
+                            </toolkit:SettingsCard>
+                            <toolkit:SettingsCard Header="Show">
+                                <ComboBox x:Name="LabelShowBox" MinWidth="200" SelectionChanged="OnLabelLookChanged" />
+                            </toolkit:SettingsCard>
+                            <toolkit:SettingsCard Header="Names">
+                                <ComboBox x:Name="LabelNamesBox" MinWidth="200" SelectionChanged="OnLabelLookChanged" />
+                            </toolkit:SettingsCard>
+                            <toolkit:SettingsCard Description="Shrinks to fit when the taskbar is too small for it." Header="Text size">
+                                <ComboBox x:Name="LabelSizeBox" MinWidth="200" SelectionChanged="OnLabelLookChanged" />
+                            </toolkit:SettingsCard>
+                            <toolkit:SettingsCard Description="A soft rounded background, so the label stands apart from the taskbar." Header="Background">
+                                <ToggleSwitch x:Name="LabelPlateSwitch" Toggled="OnLabelLookToggled" />
+                            </toolkit:SettingsCard>
+                        </toolkit:SettingsExpander.Items>
+                    </toolkit:SettingsExpander>
+                    <toolkit:SettingsCard Description="The TokenWidget tray icon shows the session. This adds a second icon for the week." Header="Week in its own tray icon">
+                        <toolkit:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE787;" />
+                        </toolkit:SettingsCard.HeaderIcon>
+                        <ToggleSwitch x:Name="WeekIconSwitch" Toggled="OnTaskbarToggled" />
+                    </toolkit:SettingsCard>
+                    <toolkit:SettingsCard Description="Windows hides new tray icons behind the arrow. Turn on TokenWidget under Other system tray icons." Header="Keep the icons on the taskbar">
+                        <toolkit:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE8A7;" />
+                        </toolkit:SettingsCard.HeaderIcon>
+                        <Button Click="OnOpenTaskbarSettings" Content="Taskbar settings" />
+                    </toolkit:SettingsCard>
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</Page>

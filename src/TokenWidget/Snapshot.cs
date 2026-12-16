@@ -1,4 +1,5 @@
 using TokenWidget.Core.Usage;
+using TokenWidget.Pages;
 using TokenWidget.UI;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
@@ -7,9 +8,9 @@ namespace TokenWidget;
 
 /// Screenshot mode for agents.
 ///   $env:APP_STORE="$env:TEMP\test.db"; $env:APP_SNAPSHOT="$env:TEMP\shots"; TokenWidget.exe
-/// writes <page>-light.png and <page>-dark.png for every SidebarPage and for Settings, then quits.
+/// writes <page>-light.png and <page>-dark.png for every SidebarPage and every Settings pane, then quits.
 /// Each PNG gets a <page>-<mode>-layout.json with the grid probes (tools/check-layout.ps1).
-/// APP_SNAPSHOT_PAGES=all,settings limits the pages. APP_ACCENT=<id> shows another accent, APP_COLORS=<id> other usage colors.
+/// APP_SNAPSHOT_PAGES=usage,settings limits the pages: "settings" takes every pane, "settings-taskbar" one. APP_ACCENT=<id> shows another accent, APP_COLORS=<id> other usage colors.
 public static class Snapshot
 {
     public static async Task RunIfRequestedAsync(MainWindow window, AppModel model)
@@ -23,8 +24,14 @@ public static class Snapshot
             AgentLog.Exit(1);
         }
         var only = Environment.GetEnvironmentVariable("APP_SNAPSHOT_PAGES")?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        var pages = Enum.GetValues<SidebarPage>().Select(p => p.Id()).Append("settings")
-            .Where(p => only is null || only.Contains(p)).ToList();
+        var pages = Enum.GetValues<SidebarPage>().Select(p => p.Id()).Concat(SettingsSections.All.Select(s => s.Id))
+            .Where(p => only is null || only.Any(o => p == o || p.StartsWith(o + "-", StringComparison.Ordinal))).ToList();
+        // The panes that run past the window: their expander again, opened and scrolled into view.
+        var expanders = new Dictionary<string, (string Name, string File)>
+        {
+            ["settings-taskbar"] = ("LabelExpander", "settings-taskbar-label"),
+            ["settings-colors"] = ("ColorsExpander", "settings-colors-open"),
+        };
 
         // A sleeping display renders nothing. Keep it on until the run quits.
         Win32.SetThreadExecutionState(Win32.ES_CONTINUOUS | Win32.ES_DISPLAY_REQUIRED | Win32.ES_SYSTEM_REQUIRED);
@@ -40,20 +47,16 @@ public static class Snapshot
                 window.DrawGridOverlay();
                 await Task.Delay(100);
                 await CaptureAsync(window, Path.Combine(dir, $"{page}-{mode}.png"));
-                // Settings runs past the window: its expanders again, opened and scrolled into view.
-                if (page != "settings") continue;
-                foreach (var (name, file) in new[] { ("LabelExpander", "settings-label"), ("ColorsExpander", "settings-colors") })
-                {
-                    var expander = SelfTest.Find<CommunityToolkit.WinUI.Controls.SettingsExpander>(window.RootElement).FirstOrDefault(x => x.Name == name);
-                    if (expander is null) continue;
-                    expander.IsExpanded = true;
-                    await Task.Delay(400);
-                    expander.StartBringIntoView(new Microsoft.UI.Xaml.BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0 });
-                    await Task.Delay(400);
-                    await CaptureAsync(window, Path.Combine(dir, $"{file}-{mode}.png"));
-                    expander.IsExpanded = false;
-                }
-                // Settings keeps its scroll position: start the next theme's capture at the top.
+                if (!expanders.TryGetValue(page, out var open)) continue;
+                var expander = SelfTest.Find<CommunityToolkit.WinUI.Controls.SettingsExpander>(window.RootElement).FirstOrDefault(x => x.Name == open.Name);
+                if (expander is null) continue;
+                expander.IsExpanded = true;
+                await Task.Delay(400);
+                expander.StartBringIntoView(new Microsoft.UI.Xaml.BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0 });
+                await Task.Delay(400);
+                await CaptureAsync(window, Path.Combine(dir, $"{open.File}-{mode}.png"));
+                expander.IsExpanded = false;
+                // The pane keeps its scroll position: start the next theme's capture at the top.
                 foreach (var scroller in SelfTest.Find<Microsoft.UI.Xaml.Controls.ScrollViewer>(window.RootElement)) scroller.ChangeView(null, 0, null, true);
                 await Task.Delay(200);
             }

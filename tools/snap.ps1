@@ -1,11 +1,11 @@
 # Snapshots of every page in light and dark, with seed data, on a fresh test store.
-# Usage: tools/snap.ps1                     every page and Settings
-#        tools/snap.ps1 -Pages all,settings
+# Usage: tools/snap.ps1                     every page and every Settings pane
+#        tools/snap.ps1 -Pages usage,settings  ("settings" is every pane, "settings-taskbar" one)
 #        tools/snap.ps1 -Accent green       another accent from UI/Theme.cs
 #        tools/snap.ps1 -Colors neon        other usage colors from UI/UsageColors.cs
 #        tools/snap.ps1 -Grid               draw the grid and the layout probes
 # Writes %TEMP%\TokenWidget-shots-<checkout>\<page>-light.png and -dark.png, each with a -layout.json.
-# -Pages is an array: PowerShell turns `-Pages all,settings` into one before the script sees it.
+# -Pages is an array: PowerShell turns `-Pages usage,settings` into one before the script sees it.
 param([string[]]$Pages = @(), [string]$Accent = '', [string]$Colors = '', [switch]$Grid)
 . "$PSScriptRoot\common.ps1"
 $store = Join-Path $env:TEMP "$AppName-test-$(Split-Path (Split-Path $PSScriptRoot -Parent) -Leaf).db"

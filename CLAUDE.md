@@ -56,7 +56,7 @@ the tray, and a Widgets board widget. Local SQLite database of fetched answers, 
 - Unit tests: `dotnet test tests/TokenWidget.Core.Tests`.
 - Self-test (the app's real functions on a seeded `%TEMP%` store): `tools/selftest.ps1`. Exit 0 when every check passes. Add a check for every story with logic in `SelfTest.cs`.
 - After every UI change, take snapshots with sample data and look at them: `tools/snap.ps1`.
-  It writes `%TEMP%\TokenWidget-shots-<checkout>\<page>-light.png` and `-dark.png` for every navigation page and Settings, then quits. `tools/snap.ps1 -Pages all,settings` limits the pages.
+  It writes `%TEMP%\TokenWidget-shots-<checkout>\<page>-light.png` and `-dark.png` for every navigation page and every Settings pane (`settings-taskbar`, ...), then quits. `tools/snap.ps1 -Pages usage,settings` limits the pages (`settings` is every pane).
   For a dialog, flyout, or second window, add a capture to `Snapshot.cs` like the page loop.
 - In a git worktree, or with other agents building at the same time: `tools/dev.ps1 build|selftest|snap` builds this checkout without installing anything. Each checkout has its own build, test store, and snapshot folders.
 - The app writes agent output (PASS lines, snapshot paths, crashes) to the file in `APP_LOG`; the tools print it. A WinUI app has no dependable stdout.
@@ -73,8 +73,8 @@ the tray, and a Widgets board widget. Local SQLite database of fetched answers, 
 - Usage colors are the other custom colors: `UI/UsageColors.cs`. Rings and bars use `UsageNormalBrush`, `UsageWarningBrush`, `UsageCriticalBrush` (App.xaml), never the system caution or critical brushes directly. The "Windows" preset is those system brushes; other presets replace them per theme, shaded to 3:1 against the surface, and high contrast keeps the system colors. Severity always comes from `UsageColors.Of`, so the levels in Settings reach the window, the tray, the taskbar, and the widget alike. `APP_COLORS=<id>` (`tools/snap.ps1 -Colors neon`) snapshots another preset.
 - Colors come from theme brushes: `TextFillColorPrimaryBrush`, `TextFillColorSecondaryBrush`, `CardBackgroundFillColorDefaultBrush`, `AccentFillColorDefaultBrush`, `AccentTextFillColorPrimaryBrush`. Never a hex color, a fixed gray, or white for text.
 - Spacing comes from `UI/Space.xaml` (`SpaceSm`, `SpaceLg`, `PageMargin`) in XAML and `Space` in code, on a 4 epx grid. Mark custom pages and cards with `ui:GridArea` and `ui:GridProbe`.
-- The window: Mica backdrop, the `TitleBar` control with the pane toggle, a left `NavigationView` with Settings at the bottom. Pages open with a title in `TitleTextBlockStyle` and their commands in a `CommandBar` on the right.
-- Settings is one page of `SettingsCard`s under group headers, like Windows Settings.
+- The window: Mica backdrop, the `TitleBar` control with the pane toggle, a left `NavigationView` with Settings under the pages. Pages open with a title in `TitleTextBlockStyle` and their commands in a `CommandBar` on the right.
+- Settings is a sidebar item right under the pages (not the footer), with one pane per group like Windows Settings: Usage, Taskbar, Usage colors, Widgets board, Appearance, About. `Pages/SettingsSections.cs` lists them (id, name, icon, page); each pane is a `*SettingsPage` of `SettingsCard`s under a `SettingsTitle` ("Settings › Taskbar"). A new group gets its own pane and a line there. `Show("settings")` opens the first pane.
 - Every command has a `KeyboardAccelerator` and a label; the self-test checks it. Delete and arrow keys are scoped to the list (`ScopeOwner`), so they never fire in a text box.
 - Labels and buttons use sentence case: "New item", not "New Item".
 - `FontIcon` with Segoe Fluent Icons glyphs for icons.

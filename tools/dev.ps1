@@ -2,7 +2,7 @@
 # For agents working in their own git worktree: nothing is installed, so nobody's installed app is closed or replaced.
 # Usage: tools/dev.ps1 build
 #        tools/dev.ps1 selftest
-#        tools/dev.ps1 snap -Pages all,settings
+#        tools/dev.ps1 snap -Pages usage,settings
 #        tools/dev.ps1 snap -Pages usage,taskbar -Colors neon
 param(
     [Parameter(Mandatory = $true)][ValidateSet('build', 'selftest', 'snap')][string]$Do,

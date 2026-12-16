@@ -33,7 +33,7 @@
             Grid.Row="1"
             IsBackButtonVisible="Collapsed"
             IsPaneToggleButtonVisible="False"
-            IsSettingsVisible="True"
+            IsSettingsVisible="False"
             PaneDisplayMode="Left"
             SelectionChanged="OnNavigationChanged">
             <Frame x:Name="ContentFrame" />
