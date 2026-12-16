@@ -28,4 +28,10 @@
     <GridLength x:Key="ListColumnWidth">320</GridLength>
     <x:Double x:Key="ContentMaxWidth">1000</x:Double>
     <x:Double x:Key="EmptyStateGlyphSize">48</x:Double>
+
+    <!-- Usage page: the hero ring, and the bar and percentage columns of a list row. -->
+    <x:Double x:Key="RingSize">112</x:Double>
+    <GridLength x:Key="BarColumnWidth">240</GridLength>
+    <GridLength x:Key="PercentColumnWidth">56</GridLength>
+    <x:Double x:Key="EmptyTextMaxWidth">360</x:Double>
 </ResourceDictionary>

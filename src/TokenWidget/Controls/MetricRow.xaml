@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="TokenWidget.Controls.MetricRow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- One row of a list card: name and reset on the left, a bar and the percentage on the right. -->
+    <Grid Padding="{StaticResource CardPadding}" ColumnSpacing="{StaticResource SpaceLg}">
+        <VisualStateManager.VisualStateGroups>
+            <VisualStateGroup x:Name="SeverityStates">
+                <VisualState x:Name="Normal" />
+                <VisualState x:Name="Warning">
+                    <VisualState.Setters>
+                        <Setter Target="Bar.Foreground" Value="{ThemeResource SystemFillColorCautionBrush}" />
+                    </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="Critical">
+                    <VisualState.Setters>
+                        <Setter Target="Bar.Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
+                    </VisualState.Setters>
+                </VisualState>
+                <!-- Shares, not limits: a neutral bar. -->
+                <VisualState x:Name="Neutral">
+                    <VisualState.Setters>
+                        <Setter Target="Bar.Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </VisualState.Setters>
+                </VisualState>
+            </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="{StaticResource BarColumnWidth}" />
+            <ColumnDefinition Width="{StaticResource PercentColumnWidth}" />
+        </Grid.ColumnDefinitions>
+
+        <StackPanel VerticalAlignment="Center">
+            <TextBlock x:Name="TitleText" />
+            <TextBlock
+                x:Name="DetailText"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+        <ProgressBar
+            x:Name="Bar"
+            Grid.Column="1"
+            VerticalAlignment="Center"
+            Maximum="100" />
+        <TextBlock
+            x:Name="PercentText"
+            Grid.Column="2"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Center"
+            Style="{StaticResource BodyStrongTextBlockStyle}" />
+    </Grid>
+</UserControl>

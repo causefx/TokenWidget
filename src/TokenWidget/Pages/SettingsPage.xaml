@@ -26,6 +26,46 @@
                 <TextBlock
                     Margin="0,0,0,8"
                     Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Text="Usage"
+                    ui:GridProbe.Area="page"
+                    ui:GridProbe.Name="usage" />
+                <StackPanel Spacing="{StaticResource SpaceXs}" ui:GridProbe.Area="page" ui:GridProbe.Name="usage-cards">
+                    <toolkit:SettingsCard x:Name="AccountCard" Header="Claude Code sign-in">
+                        <toolkit:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE77B;" />
+                        </toolkit:SettingsCard.HeaderIcon>
+                        <Button Click="OnOpenClaudeFolder" Content="Open folder" />
+                    </toolkit:SettingsCard>
+                    <toolkit:SettingsCard Description="How often TokenWidget asks Anthropic for your usage. Asking more often can get it paused." Header="Check every">
+                        <toolkit:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE72C;" />
+                        </toolkit:SettingsCard.HeaderIcon>
+                        <ComboBox x:Name="IntervalBox" MinWidth="200" SelectionChanged="OnIntervalChanged" />
+                    </toolkit:SettingsCard>
+                    <toolkit:SettingsCard Description="Starts in the tray when you sign in to Windows, so the widget is always current." Header="Start with Windows">
+                        <toolkit:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE7E8;" />
+                        </toolkit:SettingsCard.HeaderIcon>
+                        <ToggleSwitch x:Name="LoginSwitch" Toggled="OnLoginToggled" />
+                    </toolkit:SettingsCard>
+                </StackPanel>
+
+                <TextBlock
+                    Margin="{StaticResource GroupHeaderMargin}"
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Text="Widgets board"
+                    ui:GridProbe.Area="page"
+                    ui:GridProbe.Name="widgets" />
+                <toolkit:SettingsCard x:Name="WidgetCard" Header="Claude usage widget" ui:GridProbe.Area="page" ui:GridProbe.Name="widget-card">
+                    <toolkit:SettingsCard.HeaderIcon>
+                        <FontIcon Glyph="&#xF246;" />
+                    </toolkit:SettingsCard.HeaderIcon>
+                    <TextBlock x:Name="WidgetStatus" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </toolkit:SettingsCard>
+
+                <TextBlock
+                    Margin="{StaticResource GroupHeaderMargin}"
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
                     Text="Appearance"
                     ui:GridProbe.Area="page"
                     ui:GridProbe.Name="appearance" />
@@ -50,12 +90,20 @@
                     Text="About"
                     ui:GridProbe.Area="page"
                     ui:GridProbe.Name="about" />
-                <toolkit:SettingsCard x:Name="AboutCard" Header="TokenWidget" ui:GridProbe.Area="page" ui:GridProbe.Name="about-card">
-                    <toolkit:SettingsCard.HeaderIcon>
-                        <ImageIcon Source="ms-appx:///Assets/AppIcon.png" />
-                    </toolkit:SettingsCard.HeaderIcon>
-                    <Button Click="OnOpenDataFolder" Content="Open data folder" />
-                </toolkit:SettingsCard>
+                <StackPanel Spacing="{StaticResource SpaceXs}" ui:GridProbe.Area="page" ui:GridProbe.Name="about-card">
+                    <toolkit:SettingsCard x:Name="AboutCard" Header="TokenWidget">
+                        <toolkit:SettingsCard.HeaderIcon>
+                            <ImageIcon Source="ms-appx:///Assets/AppIcon.png" />
+                        </toolkit:SettingsCard.HeaderIcon>
+                        <Button Click="OnOpenDataFolder" Content="Open data folder" />
+                    </toolkit:SettingsCard>
+                    <toolkit:SettingsCard Description="A Windows port of TokenEater by Adrien Thevon, MIT license." Header="Based on TokenEater">
+                        <toolkit:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE8F1;" />
+                        </toolkit:SettingsCard.HeaderIcon>
+                        <HyperlinkButton Content="github.com/AThevon/TokenEater" NavigateUri="https://github.com/AThevon/TokenEater" />
+                    </toolkit:SettingsCard>
+                </StackPanel>
             </StackPanel>
         </Grid>
     </ScrollViewer>

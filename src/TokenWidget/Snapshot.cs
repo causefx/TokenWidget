@@ -35,8 +35,6 @@ public static class Snapshot
             foreach (var page in pages)
             {
                 window.Show(page);
-                // Selected rows show the detail pane; the first row is a fair sample.
-                if (page != "settings" && model.Selection is null && model.Visible.Count > 0) model.Selection = model.Visible[0];
                 await Task.Delay(800);
                 window.DrawGridOverlay();
                 await Task.Delay(100);

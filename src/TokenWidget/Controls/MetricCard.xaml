@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="TokenWidget.Controls.MetricCard"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- A hero card: a ring with the percentage, the window's name, when it resets, and the pacing chip.
+         Colors come from visual states with theme brushes, so they follow light, dark, and high contrast.
+         The states live on the root element: VisualStateManager.GoToState only looks there. -->
+    <Border
+        x:Name="Card"
+        Padding="{StaticResource CardPadding}"
+        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+        BorderThickness="1"
+        CornerRadius="{ThemeResource OverlayCornerRadius}">
+        <VisualStateManager.VisualStateGroups>
+            <VisualStateGroup x:Name="SeverityStates">
+                <VisualState x:Name="Normal" />
+                <VisualState x:Name="Warning">
+                    <VisualState.Setters>
+                        <Setter Target="Ring.Foreground" Value="{ThemeResource SystemFillColorCautionBrush}" />
+                    </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="Critical">
+                    <VisualState.Setters>
+                        <Setter Target="Ring.Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
+                    </VisualState.Setters>
+                </VisualState>
+            </VisualStateGroup>
+            <VisualStateGroup x:Name="ZoneStates">
+                <VisualState x:Name="NoPacing">
+                    <VisualState.Setters>
+                        <Setter Target="PacingRow.Visibility" Value="Collapsed" />
+                    </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="Chill">
+                    <VisualState.Setters>
+                        <Setter Target="Chip.Background" Value="{ThemeResource SystemFillColorSuccessBackgroundBrush}" />
+                        <Setter Target="ChipText.Foreground" Value="{ThemeResource SystemFillColorSuccessBrush}" />
+                    </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="OnTrack">
+                    <VisualState.Setters>
+                        <Setter Target="Chip.Background" Value="{ThemeResource SystemFillColorAttentionBackgroundBrush}" />
+                        <Setter Target="ChipText.Foreground" Value="{ThemeResource SystemFillColorAttentionBrush}" />
+                    </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="WarningPace">
+                    <VisualState.Setters>
+                        <Setter Target="Chip.Background" Value="{ThemeResource SystemFillColorCautionBackgroundBrush}" />
+                        <Setter Target="ChipText.Foreground" Value="{ThemeResource SystemFillColorCautionBrush}" />
+                    </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="Hot">
+                    <VisualState.Setters>
+                        <Setter Target="Chip.Background" Value="{ThemeResource SystemFillColorCriticalBackgroundBrush}" />
+                        <Setter Target="ChipText.Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
+                    </VisualState.Setters>
+                </VisualState>
+            </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
+
+        <Grid ColumnSpacing="{StaticResource SpaceXl}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <Grid Width="{StaticResource RingSize}" Height="{StaticResource RingSize}" VerticalAlignment="Center">
+                <ProgressRing
+                    x:Name="Ring"
+                    Width="{StaticResource RingSize}"
+                    Height="{StaticResource RingSize}"
+                    Background="{ThemeResource ControlStrongFillColorDisabledBrush}"
+                    Foreground="{ThemeResource AccentFillColorDefaultBrush}"
+                    IsIndeterminate="False"
+                    Maximum="100" />
+                <TextBlock
+                    x:Name="PercentText"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Style="{StaticResource SubtitleTextBlockStyle}" />
+            </Grid>
+
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="{StaticResource SpaceXs}">
+                <TextBlock x:Name="TitleText" Style="{StaticResource SubtitleTextBlockStyle}" />
+                <TextBlock x:Name="CaptionText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
+                <TextBlock x:Name="ResetText" Margin="0,8,0,0" TextTrimming="CharacterEllipsis" />
+                <TextBlock
+                    x:Name="ResetAtText"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    TextTrimming="CharacterEllipsis" />
+                <StackPanel x:Name="PacingRow" Margin="0,4,0,0" Orientation="Horizontal" Spacing="{StaticResource SpaceSm}">
+                    <Border x:Name="Chip" Padding="8,2" VerticalAlignment="Center" CornerRadius="{ThemeResource ControlCornerRadius}">
+                        <TextBlock x:Name="ChipText" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
+                    </Border>
+                    <TextBlock
+                        x:Name="PacingText"
+                        VerticalAlignment="Center"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource CaptionTextBlockStyle}" />
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

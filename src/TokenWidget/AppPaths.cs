@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace TokenWidget;
 
-/// Where the data lives: %LOCALAPPDATA%\TokenWidget\TokenWidget.db, next to settings.json.
+/// Where the data lives: %LOCALAPPDATA%\TokenWidget\TokenWidget.db (saved usage answers, no token), next to settings.json.
 public static class AppPaths
 {
     /// True when APP_STORE points somewhere else (tests, snapshots, seed data).
@@ -36,7 +36,11 @@ public sealed class Prefs
 {
     public string Theme { get; set; } = "system";
     public string Accent { get; set; } = UI.Theme.DefaultId;
-    public string LastPage { get; set; } = "all";
+    public string LastPage { get; set; } = "usage";
+    /// How often to ask Anthropic for usage. 5 minutes, like TokenEater.
+    public int RefreshMinutes { get; set; } = 5;
+    /// Closing the window keeps TokenWidget in the tray, so the widget keeps updating. Said once.
+    public bool TrayHintShown { get; set; }
 
     private static Prefs? _current;
     public static Prefs Current => _current ??= Load();

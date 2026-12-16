@@ -18,8 +18,8 @@ public sealed partial class MainWindow : Window
         SetTitleBar(AppTitleBar);
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
-        this.SizeAndCenter(1100, 720);
-        this.MinimumSize(760, 480);
+        this.SizeAndCenter(1000, 760);
+        this.MinimumSize(720, 480);
         ApplyTheme(Prefs.Current.Theme);
 
         foreach (var page in Enum.GetValues<SidebarPage>())
@@ -79,7 +79,7 @@ public sealed partial class MainWindow : Window
         {
             Model.Page = page;
             Title = $"{page.Title()} - TokenWidget";
-            if (ContentFrame.Content is not ItemsPage) ContentFrame.Navigate(typeof(ItemsPage), null, transition);
+            if (ContentFrame.Content is not UsagePage) ContentFrame.Navigate(typeof(UsagePage), null, transition);
         }
     }
 

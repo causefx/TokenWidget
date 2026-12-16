@@ -1,0 +1,184 @@
+using System.Text.Json.Nodes;
+using TokenWidget.Core.Usage;
+
+namespace TokenWidget.Widgets;
+
+public enum CardSize { Small, Medium, Large }
+
+/// Builds the Adaptive Card the Widgets board shows, from the same state the window shows.
+/// The card is built whole in code (no ${} template binding), so what you see is what was sent.
+public static class WidgetCards
+{
+    public const string RefreshVerb = "refresh";
+    public const string OpenVerb = "open";
+
+    public static string Build(UsageState state, CardSize size, DateTimeOffset now)
+    {
+        var body = new JsonArray();
+        var summary = state.Summary;
+
+        if (summary is null || summary.Main.Count == 0)
+        {
+            body.Add(Text("Claude usage", weight: "Bolder"));
+            body.Add(Text(state.ErrorAdvice ?? "Open TokenWidget to check your usage.", subtle: true, wrap: true, size: "Small"));
+            return Card(body, withActions: size != CardSize.Small, state);
+        }
+
+        if (size != CardSize.Small)
+        {
+            body.Add(Header(state, now));
+        }
+
+        foreach (var metric in summary.Main)
+        {
+            body.Add(MetricBlock(metric, size, now, first: body.Count == 0));
+        }
+
+        if (size == CardSize.Large)
+        {
+            foreach (var model in summary.Models) body.Add(CompactRow(model, now));
+            if (summary.Extra is { IsEnabled: true } extra)
+            {
+                body.Add(Row("Usage credits",
+                    extra.IsUncapped ? $"${extra.SpentMajor:N2}" : $"{extra.Percent}%",
+                    extra.IsUncapped ? null : BarImage.DataUri(extra.Percent, ColorFor(extra.Percent))));
+            }
+            if (summary.Breakdown.Count > 0)
+            {
+                var shares = string.Join(" · ", summary.Breakdown.Where(r => r.Percent > 0).Select(r => $"{r.DisplayName} {r.Percent:0}%"));
+                if (shares.Length > 0) body.Add(Text($"This week: {shares}", subtle: true, size: "Small", wrap: true, spacing: "Medium"));
+            }
+        }
+
+        if (state.Error is not null && size != CardSize.Small)
+        {
+            body.Add(Text(state.ErrorAdvice ?? "Couldn't update.", color: "Warning", size: "Small", wrap: true, spacing: "Small"));
+        }
+
+        return Card(body, withActions: size == CardSize.Large, state);
+    }
+
+    private static JsonObject Header(UsageState state, DateTimeOffset now)
+    {
+        var updated = state.FetchedAt is { } at ? $"Updated {AppModel.Ago(now - at)}" : "";
+        var right = string.Join(" · ", new[] { AppModel.PlanName(state.Plan), updated }.Where(s => !string.IsNullOrEmpty(s)));
+        return new JsonObject
+        {
+            ["type"] = "ColumnSet",
+            ["columns"] = new JsonArray
+            {
+                Column("stretch", Text("Claude usage", weight: "Bolder")),
+                Column("auto", Text(right, subtle: true, size: "Small")),
+            },
+        };
+    }
+
+    /// "Session ............ 42%", the bar, then "Resets in 1h25 · On track".
+    private static JsonObject MetricBlock(UsageMetric metric, CardSize size, DateTimeOffset now, bool first)
+    {
+        var pacing = metric.Pacing(now);
+        var items = new JsonArray
+        {
+            new JsonObject
+            {
+                ["type"] = "ColumnSet",
+                ["columns"] = new JsonArray
+                {
+                    Column("stretch", Text(metric.Title, weight: "Bolder", size: size == CardSize.Small ? "Small" : "Default")),
+                    Column("auto", Text($"{metric.Percent}%", weight: "Bolder", size: size == CardSize.Small ? "Medium" : "Large",
+                        color: metric.Severity() switch { Severity.Critical => "Attention", Severity.Warning => "Warning", _ => "Default" })),
+                },
+            },
+            Image(BarImage.DataUri(metric.Fill, ColorFor(metric.Percent))),
+        };
+
+        var reset = size == CardSize.Small
+            ? metric.ShortReset(now) is { Length: > 0 } r ? $"Resets in {r}" : ""
+            : metric.ResetText(now);
+        if (size != CardSize.Small && pacing is not null) reset += $" · {pacing.Label}";
+        if (reset.Length > 0) items.Add(Text(reset, subtle: true, size: "Small", spacing: "Small"));
+
+        return new JsonObject
+        {
+            ["type"] = "Container",
+            ["spacing"] = first ? "None" : "Medium",
+            ["items"] = items,
+        };
+    }
+
+    private static JsonObject CompactRow(UsageMetric metric, DateTimeOffset now) =>
+        Row($"{metric.Title} (week)", $"{metric.Percent}%", BarImage.DataUri(metric.Fill, ColorFor(metric.Percent)));
+
+    private static JsonObject Row(string title, string value, string? bar)
+    {
+        var items = new JsonArray
+        {
+            new JsonObject
+            {
+                ["type"] = "ColumnSet",
+                ["columns"] = new JsonArray
+                {
+                    Column("stretch", Text(title, size: "Small")),
+                    Column("auto", Text(value, size: "Small", weight: "Bolder")),
+                },
+            },
+        };
+        if (bar is not null) items.Add(Image(bar));
+        return new JsonObject { ["type"] = "Container", ["spacing"] = "Medium", ["items"] = items };
+    }
+
+    private static BarImage.Rgba ColorFor(int percent) =>
+        percent >= 85 ? BarImage.Red : percent >= 60 ? BarImage.Amber : BarImage.Blue;
+
+    private static string Card(JsonArray body, bool withActions, UsageState state)
+    {
+        var card = new JsonObject
+        {
+            ["type"] = "AdaptiveCard",
+            ["$schema"] = "http://adaptivecards.io/schemas/adaptive-card.json",
+            ["version"] = "1.5",
+            ["body"] = body,
+            // A tap anywhere on the card opens TokenWidget.
+            ["selectAction"] = new JsonObject { ["type"] = "Action.Execute", ["verb"] = OpenVerb },
+        };
+        if (withActions)
+        {
+            card["actions"] = new JsonArray
+            {
+                new JsonObject { ["type"] = "Action.Execute", ["title"] = state.IsRefreshing ? "Checking…" : "Refresh", ["verb"] = RefreshVerb },
+                new JsonObject { ["type"] = "Action.Execute", ["title"] = "Open TokenWidget", ["verb"] = OpenVerb },
+            };
+        }
+        return card.ToJsonString();
+    }
+
+    private static JsonObject Column(string width, JsonObject item) => new()
+    {
+        ["type"] = "Column",
+        ["width"] = width,
+        ["verticalContentAlignment"] = "Center",
+        ["items"] = new JsonArray { item },
+    };
+
+    private static JsonObject Image(string uri) => new()
+    {
+        ["type"] = "Image",
+        ["url"] = uri,
+        ["size"] = "Stretch",
+        ["spacing"] = "Small",
+        ["altText"] = "",
+    };
+
+    private static JsonObject Text(string text, string? weight = null, string? size = null, bool subtle = false,
+        bool wrap = false, string? color = null, string? spacing = null)
+    {
+        var t = new JsonObject { ["type"] = "TextBlock", ["text"] = text, ["wrap"] = wrap };
+        if (weight is not null) t["weight"] = weight;
+        if (size is not null) t["size"] = size;
+        if (subtle) t["isSubtle"] = true;
+        if (color is not null) t["color"] = color;
+        if (spacing is not null) t["spacing"] = spacing;
+        if (!wrap) t["maxLines"] = 1;
+        return t;
+    }
+}
