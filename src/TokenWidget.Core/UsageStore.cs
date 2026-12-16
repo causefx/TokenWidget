@@ -117,7 +117,7 @@ public sealed class UsageStore : IDisposable
     }
 
     /// How long Claude Code's answers are kept: a year and a week, for the 52-week chart. Claude Code
-    /// deletes its own logs after 30 days, so this is the only copy of the older ones.
+    /// deletes its logs after 30 days by default (cleanupPeriodDays), so this is the only copy of older ones.
     public static readonly TimeSpan ActivityRetention = TimeSpan.FromDays(372);
 
     /// Saves answers; one already saved (same key) is replaced, since a log repeats each answer.

@@ -48,16 +48,16 @@ public static class Snapshot
                 await Task.Delay(100);
                 await CaptureAsync(window, Path.Combine(dir, $"{page}-{mode}.png"));
                 // The Activity page runs past the window: two more captures, a window lower each time.
-                if (page == SidebarPage.Activity.Id())
+                if (page == SidebarPage.Activity.Id()
+                    && SelfTest.Find<Microsoft.UI.Xaml.Controls.ScrollViewer>(window.RootElement).FirstOrDefault(s => s.ScrollableHeight > 0) is { } pageScroller)
                 {
-                    var scroller = SelfTest.Find<Microsoft.UI.Xaml.Controls.ScrollViewer>(window.RootElement).First(s => s.ScrollableHeight > 0);
                     for (var part = 2; part <= 3; part++)
                     {
-                        scroller.ChangeView(null, Math.Floor(scroller.ViewportHeight * (part - 1) * 0.9), null, true);
+                        pageScroller.ChangeView(null, Math.Floor(pageScroller.ViewportHeight * (part - 1) * 0.9), null, true);
                         await Task.Delay(400);
                         await CaptureAsync(window, Path.Combine(dir, $"{page}-{part}-{mode}.png"));
                     }
-                    scroller.ChangeView(null, 0, null, true);
+                    pageScroller.ChangeView(null, 0, null, true);
                     await Task.Delay(200);
                 }
                 if (!expanders.TryGetValue(page, out var open)) continue;

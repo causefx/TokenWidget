@@ -40,6 +40,8 @@ public sealed partial class ActivityPage : Page
 
         var summary = Model.Summary;
         ShowLimit(SessionRow, SessionPace, summary?.Session, now);
+        // Claude Ultra has no 5-hour limit: the card keeps Claude Code's last 5 hours.
+        SessionHeader.Text = summary?.Session is null ? "Last 5 hours" : "Session";
         ShowLimit(WeekRow, WeekPace, summary?.Weekly, now);
         HourChart.Show(report!.LastHours);
         WeekChart.Show(report.LastWeek);
@@ -61,7 +63,7 @@ public sealed partial class ActivityPage : Page
     private string Status(ActivityReport? report)
     {
         if (report is null || (Model.IsScanningActivity && report.Answers == 0)) return "Reading Claude Code's session logs…";
-        if (report.Answers == 0) return "Claude Code's session logs on this PC have no answers yet.";
+        if (report.Answers == 0) return "Checked Claude Code's session logs on this PC.";
         return "Claude Code on this PC. Costs are what the API would charge, pay as you go.";
     }
 

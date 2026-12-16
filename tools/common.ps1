@@ -43,4 +43,6 @@ function Invoke-App {
 # Deletes a SQLite store with its -wal and -shm files and its test settings.
 function Remove-Store([string]$Path) {
     Remove-Item "$Path", "$Path-wal", "$Path-shm", "$Path.settings.json" -Force -ErrorAction SilentlyContinue
+    # The sample Claude Code session logs APP_SEED writes next to the store (Activity page).
+    Remove-Item "$Path.projects" -Recurse -Force -ErrorAction SilentlyContinue
 }

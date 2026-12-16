@@ -4,10 +4,12 @@
 #        tools/dev.ps1 selftest
 #        tools/dev.ps1 snap -Pages usage,settings
 #        tools/dev.ps1 snap -Pages usage,taskbar -Colors neon
+#        tools/dev.ps1 snap -Pages activity -Seed empty
 param(
     [Parameter(Mandatory = $true)][ValidateSet('build', 'selftest', 'snap')][string]$Do,
     [string[]]$Pages = @(),
-    [string]$Colors = ''
+    [string]$Colors = '',
+    [string]$Seed = '1'
 )
 $name = 'TokenWidget'
 $root = Split-Path $PSScriptRoot -Parent
@@ -24,7 +26,7 @@ if ($Do -eq 'build') { exit 0 }
 $env:APP_EXE = $exe
 try {
     if ($Do -eq 'selftest') { & "$PSScriptRoot\selftest.ps1" }
-    else { & "$PSScriptRoot\snap.ps1" -Pages $Pages -Colors $Colors }
+    else { & "$PSScriptRoot\snap.ps1" -Pages $Pages -Colors $Colors -Seed $Seed }
     exit $LASTEXITCODE
 }
 finally {

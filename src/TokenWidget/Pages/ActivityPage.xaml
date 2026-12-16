@@ -101,6 +101,7 @@
                     <!-- Plan limits with Claude Code's spend beside them: bars for the window, cells for longer. -->
                     <StackPanel x:Name="SessionGroup">
                         <TextBlock
+                            x:Name="SessionHeader"
                             Margin="0,0,0,8"
                             Style="{StaticResource BodyStrongTextBlockStyle}"
                             Text="Session"
