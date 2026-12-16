@@ -108,7 +108,12 @@ public sealed partial class MainWindow : Window
         {
             Model.Page = page;
             Title = $"{page.Title()} - TokenWidget";
-            if (ContentFrame.Content is not UsagePage) ContentFrame.Navigate(typeof(UsagePage), null, transition);
+            var type = page switch
+            {
+                SidebarPage.Activity => typeof(ActivityPage),
+                _ => typeof(UsagePage),
+            };
+            if (ContentFrame.Content?.GetType() != type) ContentFrame.Navigate(type, null, transition);
         }
     }
 

@@ -58,6 +58,10 @@ TokenWidget reads `%USERPROFILE%\.claude\.credentials.json` (or `CLAUDE_CONFIG_D
 changes, refreshes, or sends your sign-in anywhere but `api.anthropic.com/api/oauth/usage`. Usage
 answers are kept in a local SQLite file. Update checks go to GitHub.
 
+The Activity page reads Claude Code's session logs in `%USERPROFILE%\.claude\projects` for token
+counts per answer (time, folder, model, tokens), never the text, and sends nothing. Costs there are
+what the API would charge at list prices, worked out on your PC.
+
 ## Build it yourself
 
 Needs Windows 11 and the [.NET 10 SDK](https://dotnet.microsoft.com/download). No Visual Studio.

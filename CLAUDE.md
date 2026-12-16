@@ -12,6 +12,15 @@ the tray, and a Widgets board widget. Local SQLite database of fetched answers, 
 - Decoding follows TokenEater's rules (`UsageParser`): a flat key with a utilization wins whole; otherwise `limits[]` fills in; null is unknown, not 0 %. Keep the tests in `UsageParserTests` passing when the API shape changes.
 - Test runs (`APP_STORE` in `%TEMP%`) are offline: no API calls, no tray icon, no widget server.
 
+## Activity (Claude Code's session logs)
+
+- The Activity page reads Claude Code's local session logs, `<config folder>\projects\**\*.jsonl` (subagent logs too), read only and shared. It keeps time, session, folder (`cwd`), model and token counts per answer, never text, and sends nothing (`Core/Activity/TranscriptReader`).
+- Claude Code writes each answer two or three times: the key is message id + request id, so it counts once. Advisor calls ride in `usage.iterations` (`advisor_message`) and count as their own answers. A cache write without its 5m/1h split is the 1-hour cache.
+- `TranscriptScanner` reads each log from where it stopped (`transcript_files` in the store) to its last complete line; answers go to `token_events`, kept 372 days for the year chart (Claude Code deletes its logs after 30). The first scan of ~800 MB takes ~2.5 s, later ones milliseconds. `ActivityService` scans every 2 minutes off the UI thread and sets `AppModel.Activity`.
+- Costs are the API's list prices in `ModelPrices` (5-minute cache writes 1.25x input, 1-hour 2x, Haiku 5.5's long-prompt tier). They match Claude Code's own `cost-state` totals within 0.5 % for Opus and Sonnet. An unknown model gets no price, never a guess; add new models there.
+- Tips and "Your week" are rules over the numbers (`ActivityReport`), not AI text: the app makes no model calls.
+- Test runs never read the real logs: `APP_SEED` writes sample logs next to the test store (`<store>.projects`), and `APP_CLAUDE_PROJECTS=<dir>` points a run at another folder.
+
 ## Widgets board
 
 - The board only lists providers with package identity. `Package/AppxManifest.xml` is a sparse package pointing at the installed exe; `tools/register-widget.ps1` stages and registers it (needs Developer Mode). `-Unregister` removes it.
@@ -42,7 +51,7 @@ the tray, and a Widgets board widget. Local SQLite database of fetched answers, 
 
 ## Layout
 
-- `src/TokenWidget/` the app. `App.xaml.cs` lists the agent flags and wires the poller, tray, and widget server; `Program.cs` keeps one instance; `MainWindow.xaml` has the title bar and the navigation; `Pages/UsagePage` is the dashboard.
+- `src/TokenWidget/` the app. `App.xaml.cs` lists the agent flags and wires the poller, tray, and widget server; `Program.cs` keeps one instance; `MainWindow.xaml` has the title bar and the navigation; `Pages/UsagePage` is the dashboard, `Pages/ActivityPage` Claude Code's activity.
 - `src/TokenWidget.Core/` rules and data logic with no WinUI: `Usage/` (credentials, client, parser, pacing, countdown, backoff, poller) and `UsageStore` (SQLite). Tests in `tests/TokenWidget.Core.Tests/`.
 - `THIRD-PARTY-NOTICES.md` carries TokenEater's MIT license. Keep it.
 - `TokenWidget.slnx` the solution. There is no Visual Studio project to open: everything builds with the .NET SDK.

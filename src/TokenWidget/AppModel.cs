@@ -6,7 +6,7 @@ using Microsoft.UI.Dispatching;
 namespace TokenWidget;
 
 /// The navigation pages. Snapshot mode walks through every case, then Settings.
-public enum SidebarPage { Usage }
+public enum SidebarPage { Usage, Activity }
 
 public static class SidebarPages
 {
@@ -15,6 +15,7 @@ public static class SidebarPages
     public static string Title(this SidebarPage page) => page switch
     {
         SidebarPage.Usage => "Usage",
+        SidebarPage.Activity => "Activity",
         _ => page.ToString(),
     };
 
@@ -22,6 +23,7 @@ public static class SidebarPages
     public static string Glyph(this SidebarPage page) => char.ConvertFromUtf32(page switch
     {
         SidebarPage.Usage => 0xEC4A,     // Speedometer
+        SidebarPage.Activity => 0xE9D2,  // AreaChart
         _ => 0xE8A5,                     // Document
     });
 
@@ -64,6 +66,13 @@ public partial class AppModel : ObservableObject
 
     [ObservableProperty]
     public partial SidebarPage Page { get; set; }
+
+    /// Claude Code's activity on this PC, from its session logs (ActivityService). Null until the first scan.
+    [ObservableProperty]
+    public partial Core.Activity.ActivityReport? Activity { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsScanningActivity { get; set; }
 
     partial void OnPageChanged(SidebarPage value)
     {

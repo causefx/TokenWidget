@@ -22,10 +22,12 @@ namespace TokenWidget;
 //   APP_ACCENT=<id> TokenWidget.exe         run with another accent from Theme.All (UI/Theme.cs)
 //   APP_COLORS=<id> TokenWidget.exe         run with other usage colors from UsageColors.Presets (UI/UsageColors.cs)
 //   APP_GRID=1 TokenWidget.exe              draw the 8 epx grid and the layout probes over the window
+//   APP_CLAUDE_PROJECTS=<dir> TokenWidget.exe   read Claude Code session logs from another folder (Activity page)
 public partial class App : Application
 {
     public static AppModel Model { get; private set; } = null!;
     public static MainWindow MainWindow { get; private set; } = null!;
+    public static ActivityService Activity { get; private set; } = null!;
 
     private static TrayIcon? _tray, _weekTray;
     private static TaskbarLabel? _label;
@@ -60,6 +62,9 @@ public partial class App : Application
         var poller = new UsagePoller(() => IsTestRun ? null : ClaudeCredentialsFile.Read(configFolder), fetch, store);
         Model = new AppModel(store, poller);
         MainWindow = new MainWindow(Model);
+        // Claude Code's session logs on this PC: local files only. Test runs read the seeded copy.
+        Activity = new ActivityService(Model, store, MainWindow.DispatcherQueue);
+        Activity.Start();
         AppUpdates.Start(MainWindow.DispatcherQueue);
 
         // The widget provider serves the board from the same state. Registered whenever the process

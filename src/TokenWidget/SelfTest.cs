@@ -171,6 +171,26 @@ public static partial class SelfTest
             var shortcut = button.KeyboardAccelerators.Count > 0 || !string.IsNullOrEmpty(button.KeyboardAcceleratorTextOverride);
             Check($"command '{button.Label}' has a label and a shortcut", !string.IsNullOrEmpty(button.Label) && shortcut);
         }
+        // Activity: the seeded Claude Code logs, never the real ones, read once per answer.
+        await App.Activity.ScanAsync();
+        window.Show(SidebarPage.Activity.Id());
+        await Task.Delay(500);
+        var activity = model.Activity;
+        Check("a test run reads the seeded session logs, not the real ones",
+            ActivityService.Folder == ActivityService.SeedProjectsFolder && ActivityService.Folder.StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase));
+        Check("each answer counts once though the log writes it twice", activity?.Answers == SeedData.SeededAnswers && SeedData.SeededAnswers > 0,
+            $"{activity?.Answers} of {SeedData.SeededAnswers}");
+        Check("two sessions are running, the web app's the longest",
+            activity?.Active.Count == 2 && activity.Active[0].Project.EndsWith("web-app", StringComparison.Ordinal), $"{activity?.Active.Count}");
+        var costText = Find<TextBlock>(window.RootElement).FirstOrDefault(x => x.Name == "CostText")?.Text;
+        Check("Activity shows today's cost at API prices", activity is { TodayCost: > 0 } && costText == Core.Activity.ActivityReport.Money(activity.TodayCost), costText ?? "none");
+        Check("today's projects rank by cost", activity?.TodayProjects is { Count: 3 } p && p[0].Cost >= p[1].Cost && p[1].Cost >= p[2].Cost);
+        var yearChart = Find<ActivityChart>(window.RootElement).FirstOrDefault(c => c.Name == "YearChart");
+        var days = activity?.Year.Count(v => v is not null) ?? -1;
+        Check("the year chart has a cell for every day up to today", yearChart is not null && Find<Microsoft.UI.Xaml.Shapes.Rectangle>(yearChart).Count() == days,
+            $"{(yearChart is null ? 0 : Find<Microsoft.UI.Xaml.Shapes.Rectangle>(yearChart).Count())} cells, {days} days");
+        Check("Activity has tips and the week in a line", activity?.Tips.Count > 0 && activity.WeekStory?.Contains("this week", StringComparison.Ordinal) == true);
+
         // Settings sits under the pages with one pane per group, not in the footer.
         var nav = Find<NavigationView>(window.RootElement).First();
         var settingsItem = nav.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => i.Tag as string == SettingsSections.ParentId);

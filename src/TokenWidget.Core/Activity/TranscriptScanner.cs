@@ -8,7 +8,8 @@ public static class TranscriptScanner
     /// Claude Code's logs: the "projects" folder in its config folder (%USERPROFILE%\.claude, or CLAUDE_CONFIG_DIR).
     public static string ProjectsFolder(string configFolder) => Path.Combine(configFolder, "projects");
 
-    /// Reads what is new in every log under the folder. Returns how many answers it saved.
+    /// Reads what is new in every log under the folder. Returns how many answer lines it read
+    /// (an answer written twice counts twice here, once in the store).
     public static int Scan(string folder, UsageStore store, CancellationToken cancel = default)
     {
         if (!Directory.Exists(folder)) return 0;

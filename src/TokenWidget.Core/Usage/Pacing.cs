@@ -53,5 +53,17 @@ public static class Pacing
         return new PacingResult(delta, expected, bucket.Utilization, zone, resetsAt, cooling);
     }
 
+    /// How long until the limit at the pace of the window so far, or null when it resets first
+    /// (or when too little of the window has passed to tell: under 5 minutes, or no use yet).
+    public static TimeSpan? TimeToLimit(UsageBucket? bucket, TimeSpan window, DateTimeOffset now)
+    {
+        if (bucket?.ResetsAt is not { } resetsAt || bucket.Utilization <= 0) return null;
+        if (bucket.Utilization >= 100) return TimeSpan.Zero;
+        var elapsed = now - (resetsAt - window);
+        if (elapsed < TimeSpan.FromMinutes(5)) return null;
+        var left = elapsed * ((100 - bucket.Utilization) / bucket.Utilization);
+        return now + left < resetsAt ? left : null;
+    }
+
     private static DateTimeOffset Min(DateTimeOffset a, DateTimeOffset b) => a < b ? a : b;
 }

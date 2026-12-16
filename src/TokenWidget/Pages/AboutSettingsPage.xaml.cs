@@ -11,7 +11,7 @@ public sealed partial class AboutSettingsPage : Page
     {
         InitializeComponent();
 
-        AboutCard.Description = "Reads your Claude Code sign-in and calls only api.anthropic.com/api/oauth/usage. Saved usage stays on this PC.";
+        AboutCard.Description = "Reads your Claude Code sign-in and calls only api.anthropic.com/api/oauth/usage. For Activity it reads token counts from Claude Code's session logs, never their text, and sends nothing. Everything it saves stays on this PC.";
         ShowUpdates();
         AppUpdates.Changed += ShowUpdates;
         Unloaded += (_, _) => AppUpdates.Changed -= ShowUpdates;

@@ -47,6 +47,19 @@ public static class Snapshot
                 window.DrawGridOverlay();
                 await Task.Delay(100);
                 await CaptureAsync(window, Path.Combine(dir, $"{page}-{mode}.png"));
+                // The Activity page runs past the window: two more captures, a window lower each time.
+                if (page == SidebarPage.Activity.Id())
+                {
+                    var scroller = SelfTest.Find<Microsoft.UI.Xaml.Controls.ScrollViewer>(window.RootElement).First(s => s.ScrollableHeight > 0);
+                    for (var part = 2; part <= 3; part++)
+                    {
+                        scroller.ChangeView(null, Math.Floor(scroller.ViewportHeight * (part - 1) * 0.9), null, true);
+                        await Task.Delay(400);
+                        await CaptureAsync(window, Path.Combine(dir, $"{page}-{part}-{mode}.png"));
+                    }
+                    scroller.ChangeView(null, 0, null, true);
+                    await Task.Delay(200);
+                }
                 if (!expanders.TryGetValue(page, out var open)) continue;
                 var expander = SelfTest.Find<CommunityToolkit.WinUI.Controls.SettingsExpander>(window.RootElement).FirstOrDefault(x => x.Name == open.Name);
                 if (expander is null) continue;

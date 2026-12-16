@@ -2,6 +2,15 @@ using System.Text.RegularExpressions;
 
 namespace TokenWidget.Core.Activity;
 
+/// Dollars by kind of token.
+public readonly record struct CostParts(double Input, double Output, double CacheRead, double CacheWrite)
+{
+    public double Total => Input + Output + CacheRead + CacheWrite;
+
+    public static CostParts operator +(CostParts a, CostParts b) =>
+        new(a.Input + b.Input, a.Output + b.Output, a.CacheRead + b.CacheRead, a.CacheWrite + b.CacheWrite);
+}
+
 /// Dollars per million tokens. LongAbove: prompts over this many tokens cost the Long* prices (Haiku 5.5).
 public sealed record ModelPrice(double Input, double Output, double CacheRead, long LongAbove = 0, double LongInput = 0, double LongOutput = 0, double LongCacheRead = 0)
 {
@@ -51,13 +60,18 @@ public static partial class ModelPrices
     private static partial Regex DateOrTag();
 
     /// Dollars for one answer, or null when the model has no price here.
-    public static double? Cost(TokenEvent e)
+    public static double? Cost(TokenEvent e) => Parts(e)?.Total;
+
+    /// Dollars for one answer by kind of token (web searches count with the output), or null without a price.
+    public static CostParts? Parts(TokenEvent e)
     {
         if (Of(e.Model) is not { } price) return null;
         var (input, output, read) = price.For(e.Prompt);
-        return (e.Input * input + e.Output * output + e.CacheRead * read
-                + e.CacheWrite5m * input * ModelPrice.Write5mFactor + e.CacheWrite1h * input * ModelPrice.Write1hFactor) / 1e6
-            + e.WebSearches * WebSearch;
+        return new CostParts(
+            e.Input * input / 1e6,
+            e.Output * output / 1e6 + e.WebSearches * WebSearch,
+            e.CacheRead * read / 1e6,
+            (e.CacheWrite5m * input * ModelPrice.Write5mFactor + e.CacheWrite1h * input * ModelPrice.Write1hFactor) / 1e6);
     }
 
     /// What the cache saved on one answer: its cache reads at the full input price, less what they cost.

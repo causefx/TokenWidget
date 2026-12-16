@@ -222,3 +222,24 @@ public class ActivityReportTests
     [InlineData(23_600_000, "23.6M")]
     public void TokenCounts(long n, string text) => Assert.Equal(text, ActivityReport.Tokens(n));
 }
+
+public class TimeToLimitTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 16, 12, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public void HalfInTwoHoursReachesTheLimitInTwoMore()
+    {
+        // The 5-hour window started two hours ago and resets in three: 50 % so far runs out in two.
+        var bucket = new TokenWidget.Core.Usage.UsageBucket(50, Now.AddHours(3));
+        Assert.Equal(TimeSpan.FromHours(2), TokenWidget.Core.Usage.Pacing.TimeToLimit(bucket, TimeSpan.FromHours(5), Now));
+    }
+
+    [Fact]
+    public void ASlowPaceResetsFirst() =>
+        Assert.Null(TokenWidget.Core.Usage.Pacing.TimeToLimit(new(10, Now.AddHours(3)), TimeSpan.FromHours(5), Now));
+
+    [Fact]
+    public void AtTheLimitItIsNow() =>
+        Assert.Equal(TimeSpan.Zero, TokenWidget.Core.Usage.Pacing.TimeToLimit(new(100, Now.AddHours(3)), TimeSpan.FromHours(5), Now));
+}

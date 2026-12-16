@@ -3,8 +3,9 @@ using System.Globalization;
 namespace TokenWidget.Core.Activity;
 
 /// One model's share of a day: tokens by kind and what they would cost on the API.
-public sealed record ModelTotal(string Model, long Input, long Output, long CacheRead, long CacheWrite5m, long CacheWrite1h, double? Cost)
+public sealed record ModelTotal(string Model, long Input, long Output, long CacheRead, long CacheWrite5m, long CacheWrite1h, CostParts? Costs)
 {
+    public double? Cost => Costs?.Total;
     public string Name => ModelPrices.DisplayName(Model);
     public ModelPrice? Price => ModelPrices.Of(Model);
     public long CacheWrite => CacheWrite5m + CacheWrite1h;
@@ -63,7 +64,7 @@ public sealed record ActivityReport(
         var year = new double?[YearWeeks * 7];
         for (var i = 0; i < year.Length; i++) year[i] = yearStart.AddDays(i) <= today ? 0 : null;
 
-        var models = new Dictionary<string, (long In, long Out, long Read, long W5, long W1, double Cost, bool Priced)>();
+        var models = new Dictionary<string, (long In, long Out, long Read, long W5, long W1, CostParts Costs, bool Priced)>();
         var projects = new Dictionary<string, (double Cost, long Tokens)>();
         double todayCost = 0, todaySaved = 0;
         var unpriced = false;
@@ -77,7 +78,8 @@ public sealed record ActivityReport(
         foreach (var e in events)
         {
             if (since is null || e.At < since) since = e.At;
-            var cost = ModelPrices.Cost(e);
+            var parts = ModelPrices.Parts(e);
+            var cost = parts?.Total;
             var dollars = cost ?? 0;
             var day = Day(e.At);
 
@@ -97,7 +99,7 @@ public sealed record ActivityReport(
                 unpriced |= cost is null;
                 var m = models.GetValueOrDefault(e.Model);
                 models[e.Model] = (m.In + e.Input, m.Out + e.Output, m.Read + e.CacheRead, m.W5 + e.CacheWrite5m, m.W1 + e.CacheWrite1h,
-                    m.Cost + dollars, m.Priced || cost is not null);
+                    m.Costs + (parts ?? default), m.Priced || parts is not null);
                 var p = projects.GetValueOrDefault(e.Project);
                 projects[e.Project] = (p.Cost + dollars, p.Tokens + e.Input + e.Output + e.CacheWrite);
             }
@@ -122,7 +124,7 @@ public sealed record ActivityReport(
         }
 
         var todayModels = models
-            .Select(kv => new ModelTotal(kv.Key, kv.Value.In, kv.Value.Out, kv.Value.Read, kv.Value.W5, kv.Value.W1, kv.Value.Priced ? kv.Value.Cost : null))
+            .Select(kv => new ModelTotal(kv.Key, kv.Value.In, kv.Value.Out, kv.Value.Read, kv.Value.W5, kv.Value.W1, kv.Value.Priced ? kv.Value.Costs : null))
             .OrderByDescending(m => m.Cost ?? -1).ThenByDescending(m => m.Output).ToList();
         var todayProjects = projects
             .Select(kv => new ProjectTotal(kv.Key, kv.Value.Cost, kv.Value.Tokens))
