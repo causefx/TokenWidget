@@ -23,7 +23,7 @@ public sealed record UsageColorSet(uint Normal, uint Warning, uint Critical)
 public sealed record UsageColorPreset(string Id, string Name, UsageColorSet? Dark, UsageColorSet? Light = null);
 
 /// The colors of rings, bars, tray icons, the taskbar label, and the widget's bars, and the levels
-/// where they change. XAML reads UsageNormalBrush, UsageWarningBrush, UsageCriticalBrush, UsageTrackBrush (App.xaml);
+/// where they change. XAML reads UsageNormalBrush, UsageWarningBrush, UsageCriticalBrush, UsageTrackBrush, UsageBarTrackBrush (App.xaml);
 /// Apply swaps them for a preset. Code that draws pixels asks Resolve for a color on a surface.
 public static class UsageColors
 {
@@ -163,7 +163,7 @@ public static class UsageColors
         hex is { Length: 7 } && hex[0] == '#' && uint.TryParse(hex.AsSpan(1), System.Globalization.NumberStyles.HexNumber, null, out var v) ? v : null;
 
     private static readonly string[] Keys = ["UsageNormalBrush", "UsageWarningBrush", "UsageCriticalBrush"];
-    private const string TrackKey = "UsageTrackBrush";
+    private static readonly string[] TrackKeys = ["UsageTrackBrush", "UsageBarTrackBrush"];
     private static readonly Dictionary<(string Theme, string Key), object> Originals = [];
 
     /// Points the app's usage brushes at the preset: Windows' theme brushes for "Windows", the
@@ -187,9 +187,12 @@ public static class UsageColors
                 }
                 else dict[Keys[i]] = new SolidColorBrush(ToColor(Resolve(preset, (Severity)i, surface)));
             }
-            if (!Originals.ContainsKey((theme, TrackKey)) && dict.TryGetValue(TrackKey, out var originalTrack)) Originals[(theme, TrackKey)] = originalTrack;
-            if (track is { } picked) dict[TrackKey] = new SolidColorBrush(ToColor(picked));
-            else if (Originals.TryGetValue((theme, TrackKey), out var back)) dict[TrackKey] = back;
+            foreach (var key in TrackKeys)
+            {
+                if (!Originals.ContainsKey((theme, key)) && dict.TryGetValue(key, out var originalTrack)) Originals[(theme, key)] = originalTrack;
+                if (track is { } picked) dict[key] = new SolidColorBrush(ToColor(picked));
+                else if (Originals.TryGetValue((theme, key), out var back)) dict[key] = back;
+            }
         }
     }
 }

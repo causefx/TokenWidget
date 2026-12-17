@@ -44,7 +44,7 @@
         <ProgressBar
             x:Name="Bar"
             Grid.Column="1"
-            Background="{ThemeResource UsageTrackBrush}"
+            Background="{ThemeResource UsageBarTrackBrush}"
             Foreground="{ThemeResource UsageNormalBrush}"
             VerticalAlignment="Center"
             Maximum="100" />
