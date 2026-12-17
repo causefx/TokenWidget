@@ -16,6 +16,9 @@ public sealed record UsageState(
 
     public UsageSummary? Summary => Usage is null ? null : UsageSummary.From(Usage);
 
+    /// The numbers are Claude Code's own copy, shown because the API failed (UsagePoller.FallBackToClaudeCode).
+    public bool FromClaudeCode { get; init; }
+
     /// Older than two poll intervals: the numbers may have moved.
     public bool IsStale(DateTimeOffset now, TimeSpan interval) => FetchedAt is { } at && now - at > interval * 2 + TimeSpan.FromMinutes(1);
 
@@ -63,8 +66,7 @@ public sealed class UsagePoller : IDisposable
             // A pause that ended longer ago than the longest wait is history: the ladder starts over.
             _consecutiveRateLimits = hold.Until < now - RateLimitBackoff.Ladder[^1] ? 0 : hold.Count;
             _holdUntil = hold.Until;
-            // Paused, unless the saved answer is fresh anyway (Claude Code's copy came in during the pause).
-            if (hold.Until > now && !(State.FetchedAt is { } at && now - at < Interval))
+            if (hold.Until > now)
                 State = State with { Error = UsageErrorKind.RateLimited, ErrorMessage = "Anthropic asked to slow down.", RetryAt = hold.Until };
         }
     }
@@ -85,11 +87,11 @@ public sealed class UsagePoller : IDisposable
     /// Where the poller says what Anthropic answered when it refused (raw headers, never the token).
     public Action<string>? Log { get; set; }
 
-    /// Claude Code's own copy of the answer (ClaudeCodeUsageCache.Read). Claude Code asks the same
-    /// endpoint with the same token, so a newer copy is shown instead of asking: no request at all.
+    /// Claude Code's own copy of the answer (ClaudeCodeUsageCache.Read), the fallback when the API fails.
+    /// The API always comes first: the copy is never read while the API answers.
     public Func<UsageSample?>? ClaudeCodeCopy { get; init; }
 
-    /// How often Claude Code's copy is looked at between requests: a file check, no request.
+    /// While the API is failing, how often Claude Code's copy is looked at until the retry: a file check, no request.
     public static readonly TimeSpan CopyCheck = TimeSpan.FromMinutes(1);
 
     private UsageState FromStore()
@@ -123,27 +125,39 @@ public sealed class UsagePoller : IDisposable
 
     private async Task LoopAsync(CancellationToken stop)
     {
-        TakeClaudeCodeCopy();
+        // Started during a pause (a restart): Claude Code's copy may already be ahead.
+        if (State.Error is not null)
+        {
+            try { await _gate.WaitAsync(stop).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return; }
+            try { FallBackToClaudeCode(); }
+            finally { _gate.Release(); }
+        }
         while (!stop.IsCancellationRequested)
         {
             var wait = _nextAttempt - _time.GetUtcNow();
             if (wait > TimeSpan.Zero)
             {
-                if (ClaudeCodeCopy is not null && wait > CopyCheck) wait = CopyCheck;
+                // While the API is failing, Claude Code's copy is looked at every minute until the retry.
+                if (ClaudeCodeCopy is not null && State.Error is not null && wait > CopyCheck) wait = CopyCheck;
                 bool poked;
                 try { poked = await _poke.WaitAsync(wait, stop).ConfigureAwait(false); }
                 catch (OperationCanceledException) { return; }
-                TakeClaudeCodeCopy();
+                if (State.Error is not null)
+                {
+                    try { await _gate.WaitAsync(stop).ConfigureAwait(false); }
+                    catch (OperationCanceledException) { return; }
+                    try { if (State.Error is not null) FallBackToClaudeCode(); }
+                    finally { _gate.Release(); }
+                }
                 var now = _time.GetUtcNow();
                 if (poked)
                 {
                     // A poke during a rate-limit pause waits for the pause to end: earlier retries fail.
                     if (_holdUntil > now) continue;
                     // Pokes come in bursts (a file watcher fires several times per write; Refresh
-                    // pressed twice). Never ask Anthropic twice within MinimumGap, nor when the
-                    // answer on screen (ours or Claude Code's) is that recent.
+                    // pressed twice). Never ask Anthropic twice within MinimumGap.
                     if (now - _lastAttempt < MinimumGap) continue;
-                    if (State.FetchedAt is { } recent && now - recent < MinimumGap) continue;
                 }
                 else if (now < _nextAttempt) continue;
             }
@@ -152,27 +166,32 @@ public sealed class UsagePoller : IDisposable
         }
     }
 
-    /// Shows Claude Code's copy when it is newer than the answer on screen, and moves the next
-    /// request to an interval after it. Returns whether it did.
-    private bool TakeClaudeCodeCopy()
+    /// The API failed: show Claude Code's copy when it is ahead of the numbers on screen. The error and
+    /// the retry time stay as they are: the API is asked again at the retry time either way.
+    /// The caller holds _gate.
+    private void FallBackToClaudeCode()
     {
-        if (ClaudeCodeCopy?.Invoke() is not { } copy) return false;
+        if (ClaudeCodeCopy?.Invoke() is not { } copy) return;
         // A copy stamped in the future (a clock change) would hide every later answer.
-        if (copy.FetchedAt > _time.GetUtcNow() + TimeSpan.FromMinutes(1)) return false;
+        if (copy.FetchedAt > _time.GetUtcNow() + TimeSpan.FromMinutes(1)) return;
         UsageResponse usage;
         try { usage = UsageParser.Parse(copy.Json); }
-        catch (JsonException) { return false; }
-        _gate.Wait();
-        try
-        {
-            if (State.FetchedAt is { } shown && copy.FetchedAt <= shown) return false;
-            _store.Add(copy);
-            // Only ever later: a copy never cuts short a pause or a server's retry-after.
-            _nextAttempt = Later(_nextAttempt, Later(copy.FetchedAt + Interval, _holdUntil));
-            Publish(new UsageState(usage, copy.FetchedAt, null, null, null, _readCredential()?.SubscriptionType ?? State.Plan, false));
-            return true;
-        }
-        finally { _gate.Release(); }
+        catch (JsonException) { return; }
+        if (!IsAhead(usage, copy.FetchedAt, State.Usage, State.FetchedAt)) return;
+        Log?.Invoke($"USAGE {State.Error}: showing Claude Code's copy from {copy.FetchedAt:u}, next try {_nextAttempt:u}");
+        Publish(State with { Usage = usage, FetchedAt = copy.FetchedAt, FromClaudeCode = true });
+    }
+
+    /// Whether a copy is worth showing over the numbers on screen: newer, and with a higher session or
+    /// weekly number, or a later reset (a new window, which starts lower). The same numbers change nothing.
+    public static bool IsAhead(UsageResponse copy, DateTimeOffset copyAt, UsageResponse? shown, DateTimeOffset? shownAt)
+    {
+        if (shownAt is { } at && copyAt <= at) return false;
+        if (shown is null) return copy.FiveHour is not null || copy.SevenDay is not null;
+        return Ahead(copy.FiveHour, shown.FiveHour) || Ahead(copy.SevenDay, shown.SevenDay);
+
+        static bool Ahead(UsageBucket? c, UsageBucket? s) =>
+            c is not null && (s is null || c.Utilization > s.Utilization || c.ResetsAt is { } cr && s.ResetsAt is { } sr && cr > sr);
     }
 
     /// The shortest time between two requests, however often Refresh is asked for.
@@ -247,6 +266,7 @@ public sealed class UsagePoller : IDisposable
     {
         _nextAttempt = retryAt;
         Publish(State with { Error = kind, ErrorMessage = message, RetryAt = retryAt, IsRefreshing = false });
+        FallBackToClaudeCode();
     }
 
     private void Publish(UsageState state)

@@ -45,7 +45,10 @@ public sealed partial class UsagePage : Page
         };
         ErrorBar.Message = state.ErrorAdvice + (state.RetryAt is { } at && state.Error == UsageErrorKind.RateLimited
             ? $" Next try {Core.Usage.ResetCountdown.Absolute(at, now)}." : "")
-            + (state.Usage is not null ? " The numbers below are from the last good check." : "");
+            + (state.Usage is null ? ""
+                : state.FromClaudeCode && state.FetchedAt is { } copyAt
+                    ? $" The numbers below are from Claude Code's own check at {Core.Usage.ResetCountdown.Absolute(copyAt, now)}."
+                    : " The numbers below are from the last good check.");
 
         var summary = state.Summary;
         var hasData = summary is { Main.Count: > 0 };

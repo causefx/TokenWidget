@@ -20,7 +20,7 @@ public class ClaudeCodeCopyTests : IDisposable
         """;
 
     /// The shape Claude Code writes, cut down: an account, other settings, and the cached answer.
-    private static string Config(DateTimeOffset fetchedAt, string account = "acct-1", string? cachedFor = "acct-1", bool signedIn = true) => $$"""
+    private static string Config(DateTimeOffset fetchedAt, string account = "acct-1", string? cachedFor = "acct-1", bool signedIn = true, string usage = Usage) => $$"""
         {
           "numStartups": 17,
           {{(signedIn ? $$"""
@@ -29,7 +29,7 @@ public class ClaudeCodeCopyTests : IDisposable
           "cachedUsageUtilization": {
             "fetchedAtMs": {{fetchedAt.ToUnixTimeMilliseconds()}},
             {{(cachedFor is null ? "" : $"\"accountUuid\": \"{cachedFor}\",")}}
-            "utilization": {{Usage}}
+            "utilization": {{usage}}
           }
         }
         """;
@@ -84,29 +84,97 @@ public class ClaudeCodeCopyTests : IDisposable
         Assert.Equal(Path.Combine(home, ".claude.json"), ClaudeCodeUsageCache.DefaultPath(_ => null));
     }
 
+    private static string UsageAt(int session, int week, string weekResets = "2026-12-17T16:00:00+00:00") =>
+        $$"""{"five_hour":{"utilization":{{session}},"resets_at":"2026-12-17T20:00:00+00:00"},"seven_day":{"utilization":{{week}},"resets_at":"{{weekResets}}"} }""";
+
+    /// A poller whose API answers 7 % / 62 % (the same numbers as Claude Code's copy in Config) until told to send 429s.
+    private sealed class Api
+    {
+        public int Calls;
+        public volatile bool Limited;
+        public UsagePoller.Fetcher Fetch => (_, _) =>
+        {
+            Interlocked.Increment(ref Calls);
+            if (Limited) throw new UsageException(UsageErrorKind.RateLimited, "slow down");
+            return Task.FromResult((Usage, UsageParser.Parse(Usage)));
+        };
+    }
+
     [Fact]
-    public async Task ANewerCopyIsShownWithoutARequest()
+    public async Task TheApiComesFirst()
     {
         using var store = new UsageStore(StorePath);
-        var copy = ParseText(Config(DateTimeOffset.UtcNow.AddMinutes(-1)))!;
-        var calls = 0;
-        using var poller = new UsagePoller(() => new ClaudeCredential("t", null, "max"), (_, _) =>
-        {
-            Interlocked.Increment(ref calls);
-            throw new UsageException(UsageErrorKind.RateLimited, "slow down");
-        }, store) { ClaudeCodeCopy = () => copy };
+        var copy = ParseText(Config(DateTimeOffset.UtcNow.AddSeconds(-10), usage: UsageAt(30, 70)))!;
+        var api = new Api();
+        using var poller = new UsagePoller(() => new ClaudeCredential("t", null, null), api.Fetch, store) { ClaudeCodeCopy = () => copy };
         poller.Start();
         await WaitFor(() => poller.State.Usage is not null);
-        poller.Poke();
-        await Task.Delay(300, TestContext.Current.CancellationToken);
-        Assert.Equal(0, Volatile.Read(ref calls));
-        Assert.Equal(copy.FetchedAt, poller.State.FetchedAt);
-        Assert.Equal(62, poller.State.Usage!.SevenDay!.Utilization);
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        Assert.Equal(1, Volatile.Read(ref api.Calls));
+        Assert.Equal(7, poller.State.Usage!.FiveHour!.Utilization);
+        Assert.False(poller.State.FromClaudeCode);
+    }
+
+    [Fact]
+    public async Task WhenTheApiFailsAHigherCopyIsShownAndTheRetryStays()
+    {
+        using var store = new UsageStore(StorePath);
+        var api = new Api();
+        UsageSample? copy = null;
+        using var poller = new UsagePoller(() => new ClaudeCredential("t", null, null), api.Fetch, store) { ClaudeCodeCopy = () => copy };
+        await poller.RefreshAsync(TestContext.Current.CancellationToken);
+        copy = ParseText(Config(DateTimeOffset.UtcNow.AddSeconds(1), usage: UsageAt(15, 64)));
+        api.Limited = true;
+        await poller.RefreshAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(UsageErrorKind.RateLimited, poller.State.Error);
+        Assert.True(poller.State.FromClaudeCode);
+        Assert.Equal(15, poller.State.Usage!.FiveHour!.Utilization);
+        Assert.Equal(64, poller.State.Usage!.SevenDay!.Utilization);
+        Assert.Equal(copy!.FetchedAt, poller.State.FetchedAt);
+        // The API is still asked at the retry time; the store keeps only the API's answers.
+        Assert.Equal(poller.State.RetryAt, poller.NextAttempt);
+        Assert.InRange((poller.NextAttempt - DateTimeOffset.UtcNow).TotalMinutes, 29, 31);
         Assert.Equal(1, store.Count());
     }
 
     [Fact]
-    public async Task DuringAPauseClaudeCodesCopyKeepsTheNumbersCurrent()
+    public async Task ACopyWithTheSameNumbersChangesNothing()
+    {
+        using var store = new UsageStore(StorePath);
+        var api = new Api();
+        UsageSample? copy = null;
+        using var poller = new UsagePoller(() => new ClaudeCredential("t", null, null), api.Fetch, store) { ClaudeCodeCopy = () => copy };
+        await poller.RefreshAsync(TestContext.Current.CancellationToken);
+        var apiAt = poller.State.FetchedAt;
+        copy = ParseText(Config(DateTimeOffset.UtcNow.AddSeconds(1)));
+        api.Limited = true;
+        await poller.RefreshAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(UsageErrorKind.RateLimited, poller.State.Error);
+        Assert.False(poller.State.FromClaudeCode);
+        Assert.Equal(apiAt, poller.State.FetchedAt);
+        Assert.Equal(poller.State.RetryAt, poller.NextAttempt);
+    }
+
+    [Fact]
+    public void AheadMeansNewerWithAHigherNumberOrANewWindow()
+    {
+        var shownAt = DateTimeOffset.UtcNow;
+        var shown = UsageParser.Parse(UsageAt(7, 62));
+        bool Ahead(string usage, int secondsLater = 60) => UsagePoller.IsAhead(UsageParser.Parse(usage), shownAt.AddSeconds(secondsLater), shown, shownAt);
+        Assert.True(Ahead(UsageAt(8, 62)));
+        Assert.True(Ahead(UsageAt(7, 63)));
+        Assert.False(Ahead(UsageAt(7, 62)));
+        Assert.False(Ahead(UsageAt(5, 60)));
+        Assert.False(Ahead(UsageAt(9, 70), secondsLater: -60));
+        // The week reset: a lower number in a later window is the newer truth.
+        Assert.True(Ahead(UsageAt(7, 1, weekResets: "2026-12-24T16:00:00+00:00")));
+        Assert.True(UsagePoller.IsAhead(shown, shownAt, null, null));
+    }
+
+    [Fact]
+    public async Task APauseAtLaunchLooksAtTheCopyWithoutARequest()
     {
         using (var store = new UsageStore(StorePath))
             store.SetHold(new RateLimitHold(DateTimeOffset.UtcNow.AddHours(2), 3));
@@ -114,30 +182,12 @@ public class ClaudeCodeCopyTests : IDisposable
         var copy = ParseText(Config(DateTimeOffset.UtcNow.AddSeconds(-30)))!;
         using var poller = new UsagePoller(() => new ClaudeCredential("t", null, null),
             (_, _) => throw new InvalidOperationException("must not fetch during the pause"), reopened) { ClaudeCodeCopy = () => copy };
-        Assert.Equal(UsageErrorKind.RateLimited, poller.State.Error);
         poller.Start();
         await WaitFor(() => poller.State.Usage is not null);
-        Assert.Null(poller.State.Error);
+        Assert.Equal(UsageErrorKind.RateLimited, poller.State.Error);
+        Assert.True(poller.State.FromClaudeCode);
         Assert.Equal(7, poller.State.Usage!.FiveHour!.Utilization);
-        // The pause itself still stands: the copy is no answer to our own request.
         Assert.Equal(3, reopened.Hold()!.Count);
-    }
-
-    [Fact]
-    public async Task AnOldCopyStillLeadsToARequest()
-    {
-        using var store = new UsageStore(StorePath);
-        var copy = ParseText(Config(DateTimeOffset.UtcNow.AddMinutes(-30)))!;
-        var calls = 0;
-        const string fresh = """{"five_hour":{"utilization":9,"resets_at":null},"seven_day":{"utilization":63,"resets_at":null}}""";
-        using var poller = new UsagePoller(() => new ClaudeCredential("t", null, null), (_, _) =>
-        {
-            Interlocked.Increment(ref calls);
-            return Task.FromResult((fresh, UsageParser.Parse(fresh)));
-        }, store) { ClaudeCodeCopy = () => copy };
-        poller.Start();
-        await WaitFor(() => Volatile.Read(ref calls) > 0 && poller.State.Usage?.FiveHour?.Utilization == 9);
-        Assert.Equal(1, Volatile.Read(ref calls));
     }
 
     [Fact]

@@ -85,6 +85,12 @@ public static partial class SelfTest
         Check("an expired sign-in opens the warning", bar is { IsOpen: true, Title: "Sign-in expired" });
         Check("the warning says how to fix it", bar?.Message?.Contains("Open Claude Code", StringComparison.Ordinal) == true);
         Check("the numbers stay during an error", Find<TextBlock>(window.RootElement).Any(t => t.Text == "42%"));
+        // Paused by Anthropic with Claude Code's copy on screen: the bar keeps the retry time and says whose numbers they are.
+        model.State = good with { Error = UsageErrorKind.RateLimited, ErrorMessage = "slow down", RetryAt = DateTimeOffset.Now.AddMinutes(30), FromClaudeCode = true };
+        await Task.Delay(200);
+        Check("a pause shows Claude Code's numbers as Claude Code's, with the next try",
+            bar is { IsOpen: true, Title: "Paused" } && bar.Message.Contains("Next try", StringComparison.Ordinal)
+            && bar.Message.Contains("Claude Code's own check", StringComparison.Ordinal), bar?.Message ?? "");
         model.State = good;
         await Task.Delay(200);
         Check("the warning closes when usage is back", bar?.IsOpen == false);
