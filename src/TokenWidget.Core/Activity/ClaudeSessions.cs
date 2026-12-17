@@ -3,8 +3,9 @@ using System.Text.Json;
 
 namespace TokenWidget.Core.Activity;
 
-/// What Claude Code is doing on this PC right now, from least to most pressing.
-public enum ClaudeCodeState { Idle, Working, YourTurn, NeedsApproval }
+/// What Claude Code is doing on this PC right now, from least to most pressing: with several sessions
+/// open, one waiting for approval wins, then one at work, then one waiting for your message.
+public enum ClaudeCodeState { Idle, YourTurn, Working, NeedsApproval }
 
 /// Where one conversation stands: the model is on it (a prompt or a tool result went in), a tool it
 /// asked for is running (or waiting for approval), or the turn is over and Claude Code waits for you.
@@ -110,8 +111,8 @@ public static class SessionLog
 /// so the time that counts is the line's own timestamp, never the file's.
 public sealed class SessionWatch(string projectsFolder, string? askFolder)
 {
-    /// After a turn ends, Clawd says it is your turn this long.
-    public static readonly TimeSpan YourTurnFor = TimeSpan.FromMinutes(10);
+    /// After a turn ends, Clawd says it is your turn this long, then calms down.
+    public static readonly TimeSpan YourTurnFor = TimeSpan.FromMinutes(5);
     /// A session that wrote nothing this long while working has stopped (closed, or a very long tool).
     public static readonly TimeSpan QuietFor = TimeSpan.FromMinutes(20);
     /// A permission prompt left open this long was most likely closed with its window.

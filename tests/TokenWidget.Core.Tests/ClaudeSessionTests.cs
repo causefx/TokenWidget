@@ -53,8 +53,8 @@ public class ClaudeSessionTests
     {
         Func<SessionActivity> Seen(DateTimeOffset write, DateTimeOffset turn) => () => new SessionActivity(write, turn);
         // Done: your turn for a while, then idle.
-        Assert.Equal(ClaudeCodeState.YourTurn, SessionWatch.StateOf(new(TurnPhase.Done, T), T.AddMinutes(9), Seen(T, T), null));
-        Assert.Equal(ClaudeCodeState.Idle, SessionWatch.StateOf(new(TurnPhase.Done, T), T.AddMinutes(11), Seen(T, T), null));
+        Assert.Equal(ClaudeCodeState.YourTurn, SessionWatch.StateOf(new(TurnPhase.Done, T), T.AddMinutes(4), Seen(T, T), null));
+        Assert.Equal(ClaudeCodeState.Idle, SessionWatch.StateOf(new(TurnPhase.Done, T), T.AddMinutes(6), Seen(T, T), null));
         // A tool runs: working, unless the hook saw a prompt open after the last turn line.
         Assert.Equal(ClaudeCodeState.Working, SessionWatch.StateOf(new(TurnPhase.RunningTool, T), T.AddMinutes(2), Seen(T, T), null));
         Assert.Equal(ClaudeCodeState.NeedsApproval, SessionWatch.StateOf(new(TurnPhase.RunningTool, T), T.AddMinutes(2), Seen(T, T), T.AddSeconds(1)));
@@ -83,8 +83,9 @@ public class ClaudeSessionTests
             Assert.Equal(ClaudeCodeState.Idle, watch.Check(now));
             Log("a", Prompt("go", now.AddSeconds(-20)), Answer("tool_use", now.AddSeconds(-10)));
             Assert.Equal(ClaudeCodeState.Working, watch.Check(now));
+            // Session b is done, but a still works: working wins over your turn.
             Log("b", Prompt("go", now.AddSeconds(-20)), Answer("end_turn", now.AddSeconds(-5)));
-            Assert.Equal(ClaudeCodeState.YourTurn, watch.Check(now));
+            Assert.Equal(ClaudeCodeState.Working, watch.Check(now));
 
             // The hook's file for session a, newer than its last turn line: a prompt is open there.
             Directory.CreateDirectory(asking);
@@ -100,12 +101,17 @@ public class ClaudeSessionTests
             // A subagent asked, was approved and moved on: its log has a newer turn line.
             var sub = Directory.CreateDirectory(Path.Combine(folder, "a", "subagents")).FullName;
             File.WriteAllText(Path.Combine(sub, "agent-1.jsonl"), Answer("tool_use", now.AddSeconds(-20)) + "\n" + ToolResult(now.AddSeconds(-2)) + "\n");
-            Assert.Equal(ClaudeCodeState.YourTurn, watch.Check(now));
+            Assert.Equal(ClaudeCodeState.Working, watch.Check(now));
             Directory.Delete(Path.Combine(folder, "a"), recursive: true);
 
             // Approved in the main log: the result lands after the prompt.
             Log("a", Prompt("go", now.AddSeconds(-20)), Answer("tool_use", now.AddSeconds(-10)), ToolResult(now.AddSeconds(-1)));
+            Assert.Equal(ClaudeCodeState.Working, watch.Check(now));
+
+            // Session a finishes too: your turn, for five minutes.
+            Log("a", Prompt("go", now.AddSeconds(-20)), Answer("end_turn", now.AddSeconds(-1)));
             Assert.Equal(ClaudeCodeState.YourTurn, watch.Check(now));
+            Assert.Equal(ClaudeCodeState.Idle, watch.Check(now.AddMinutes(6)));
         }
         finally { Directory.Delete(root, recursive: true); }
     }
