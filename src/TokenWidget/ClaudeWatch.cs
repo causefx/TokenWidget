@@ -5,7 +5,8 @@ namespace TokenWidget;
 
 /// Keeps AppModel.ClaudeCode current for Clawd: every two seconds it looks at the end of the session
 /// logs written lately (and the approval hook's files), off the UI thread. A check costs a millisecond
-/// or two; it only runs while Clawd is on the taskbar label.
+/// or two; it only runs while Clawd is on the taskbar label, or accounts take turns on it (an account
+/// Claude Code has left alone for an hour sits out, AppModel.ClaudeCodeLastWrite).
 public sealed class ClaudeWatch(AppModel model, DispatcherQueue ui)
 {
     public static readonly TimeSpan Every = TimeSpan.FromSeconds(2);
@@ -33,7 +34,8 @@ public sealed class ClaudeWatch(AppModel model, DispatcherQueue ui)
     {
         var state = ClaudeCodeState.Idle;
         var byAccount = new Dictionary<string, ClaudeCodeState>();
-        if (Prefs.Current.TaskbarLabel && Prefs.Current.LabelMascot)
+        var lastWrite = new Dictionary<string, DateTimeOffset>();
+        if (Prefs.Current.TaskbarLabel && (Prefs.Current.LabelMascot || App.LabelMode() == UI.LabelAccounts.Turns))
         {
             // The most pressing state wins, across sessions and, for one Clawd, across accounts: he
             // shows Claude Code at work whichever account it runs on. A Clawd per account shows his own.
@@ -43,6 +45,7 @@ public sealed class ClaudeWatch(AppModel model, DispatcherQueue ui)
             {
                 if (!_watches.TryGetValue(folder, out var watch)) _watches[folder] = watch = new SessionWatch(folder, AppPaths.Asking);
                 var found = watch.Check(now);
+                if (watch.LastWrite is { } written && (!lastWrite.TryGetValue(account, out var was) || written > was)) lastWrite[account] = written;
                 if (found > state) state = found;
                 if (found > byAccount.GetValueOrDefault(account)) byAccount[account] = found;
                 else byAccount.TryAdd(account, found);
@@ -54,6 +57,7 @@ public sealed class ClaudeWatch(AppModel model, DispatcherQueue ui)
         if (changed) _lastByAccount = byAccount;
         ui.TryEnqueue(() =>
         {
+            model.ClaudeCodeLastWrite = lastWrite;
             if (changed) model.ClaudeCodeByAccount = byAccount;
             if (model.ClaudeCode != state) model.ClaudeCode = state;
         });

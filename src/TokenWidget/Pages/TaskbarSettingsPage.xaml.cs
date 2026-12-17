@@ -151,7 +151,9 @@ public sealed partial class TaskbarSettingsPage : Page
         groups = [.. groups.Select(g => g.Items.Count == 0 ? g with { Items = sample } : g)];
         if (mode == LabelAccounts.Turns && groups.Count > 1)
         {
-            groups = [groups[_previewTurn % groups.Count]];
+            // The same turns as the label: the account asking for an approval, or the busy ones.
+            var inTurn = LabelTurns.InTurn([.. groups.Select(g => g.Member)]);
+            groups = [groups[inTurn[_previewTurn % inTurn.Count]]];
             _previewTurns.Interval = TimeSpan.FromSeconds(Prefs.Current.LabelTurnSeconds);
             if (!_previewTurns.IsEnabled) _previewTurns.Start();
         }

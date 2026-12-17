@@ -247,12 +247,16 @@ public partial class App : Application
             _ => [Model.Selected],
         };
         var several = accounts.Count > 1;
+        var now = Model.Now;
         return [.. accounts.Select(a => new LabelGroup(
             TaskbarArt.Items(a.State.Summary, look),
             // One Clawd shows Claude Code at work on any account (as before accounts); one per account, his own.
             look.Mascot ? new ClawdShown(several ? MoodOf(Model, a, Model.ClaudeCodeOf(a)) : MoodOf(Model), ClawdColors.Of(Model, a)) : null,
             !look.Mascot && several ? ClawdColors.Of(Model, a) ?? ClawdColors.Coral : null,
-            a.Account.Id))];
+            a.Account.Id,
+            // Taking turns, the account Clawd rings for holds the label, and one left alone an hour sits out.
+            Asking: several && look.Mascot && Model.ClaudeCodeOf(a) == ClaudeCodeState.NeedsApproval,
+            Resting: several && LabelTurns.Resting(now, Model.ClaudeCodeLastWrite?.GetValueOrDefault(a.Account.Id) is { } at && at != default ? at : null, a.LastRose)))];
     }
 
     /// Clawd's mood from what the app knows now: whether it can tell the usage at all, the fullest

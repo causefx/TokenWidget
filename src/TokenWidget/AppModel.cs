@@ -40,6 +40,20 @@ public sealed class AccountUsage(ClaudeAccount account, UsagePoller poller)
     public UsageState State => Poller.State;
     public string Name => Account.Name;
     internal FileSystemWatcher? Watcher { get; set; }
+
+    /// The last time its numbers rose (any surface: Claude Code, claude.ai, other tools on the sign-in),
+    /// from the stored answers at launch, then from each new one. Null: not lately.
+    public DateTimeOffset? LastRose { get; internal set; }
+    private IReadOnlyList<(string Id, int Percent)>? _numbers;
+
+    /// Takes in a new answer's numbers (stored ones first, in time order).
+    internal void Saw(DateTimeOffset at, UsageSummary? summary)
+    {
+        if (summary is null || summary.Main.Count == 0) return;
+        IReadOnlyList<(string Id, int Percent)> numbers = [.. summary.Main.Select(m => (m.Id, m.Percent))];
+        if (_numbers is { } before && LabelTurns.LastRose([(at.AddTicks(-1), before), (at, numbers)]) is { } rose) LastRose = rose;
+        _numbers = numbers;
+    }
 }
 
 /// App-wide state that pages, the tray, the widget and the self-test share.
@@ -75,9 +89,18 @@ public partial class AppModel : ObservableObject
         var poller = _makePoller(account);
         poller.Interval = TimeSpan.FromMinutes(Prefs.Current.RefreshMinutes);
         var entry = new AccountUsage(account, poller);
+        // When its numbers last rose, from the answers of the last hours: for an account resting on the label.
+        try
+        {
+            foreach (var sample in Store.Since(DateTimeOffset.Now - LabelTurns.RestAfter * 3, account.Id))
+                entry.Saw(sample.FetchedAt, UsageSummary.From(UsageParser.Parse(sample.Json)));
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { AgentLog.Line($"ACCOUNT history unread for {account.Name}: {e.Message}"); }
+        entry.Saw(poller.State.FetchedAt ?? DateTimeOffset.Now, poller.State.Summary);
         poller.Changed += state => _ui.TryEnqueue(() =>
         {
             if (!Accounts.Contains(entry)) return;
+            entry.Saw(state.FetchedAt ?? DateTimeOffset.Now, state.Summary);
             if (ReferenceEquals(entry, Selected)) State = state;
             OnPropertyChanged(nameof(Accounts));
         });
@@ -267,6 +290,9 @@ public partial class AppModel : ObservableObject
     /// ClaudeCode for each account's own sessions, by account id, for a Clawd per account.
     [ObservableProperty]
     public partial IReadOnlyDictionary<string, Core.Activity.ClaudeCodeState>? ClaudeCodeByAccount { get; set; }
+
+    /// When Claude Code last wrote to each account's session logs, by account id (ClaudeWatch).
+    public IReadOnlyDictionary<string, DateTimeOffset>? ClaudeCodeLastWrite { get; set; }
 
     public Core.Activity.ClaudeCodeState ClaudeCodeOf(AccountUsage account) =>
         ClaudeCodeByAccount?.GetValueOrDefault(account.Account.Id) ?? default;

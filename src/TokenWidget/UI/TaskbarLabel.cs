@@ -19,7 +19,8 @@ namespace TokenWidget.UI;
 ///
 /// Several accounts side by side make one label of all of them; when that would cover the app buttons it
 /// takes turns instead. Taking turns, each account's label is drawn once, in a box as large as the largest
-/// so the label never moves; a third timer holds each for the interval (LabelTurns) and slides to the next.
+/// so the label never moves; a third timer holds each for the interval and slides to the next (LabelRotation: an account asking
+/// for an approval holds the label, and one resting an hour sits out while another is busy).
 /// The turns pause while the pointer is on the label and while it is hidden.
 internal sealed unsafe partial class TaskbarLabel : IDisposable
 {
@@ -45,6 +46,9 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
     private int _boxWidth, _boxHeight;
     private TimeSpan _every;
     private readonly System.Diagnostics.Stopwatch _turnClock = new();
+    /// Who is on the label taking turns, by account, kept across redraws (LabelRotation).
+    private readonly LabelRotation _rotation = new();
+    private IReadOnlyList<TurnMember> _members = [];
     private readonly List<(MascotPlayer Player, uint? Tint, long Due)> _players = [];
     private bool _animating;
     private nint _dibDc, _dibBitmap, _dibOld;
@@ -249,6 +253,7 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
         _sideBox = null;
         _vertical = vertical;
         _turning = turns && content.Groups.Count > 1;
+        _members = [.. content.Groups.Select(g => g.Member)];
         _every = content.Every > TimeSpan.Zero ? content.Every : TimeSpan.FromSeconds(LabelTurns.DefaultSeconds);
         if (_turning)
             foreach (var group in content.Groups)
@@ -272,8 +277,7 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
     }
 
     /// Where the turns stand now: the account shown, the next, and how far the slide has come.
-    private (int Index, int Next, double Progress) TurnNow() =>
-        LabelTurns.At(_turnClock.Elapsed, _every, _arts.Count, AnimationsOn());
+    private LabelTurn TurnNow() => _rotation.At(_turnClock.Elapsed, _members, _every, AnimationsOn());
 
     /// Wakes for the next change of the turns: the end of a hold, or the next frame of a slide.
     private void ScheduleTurn(nint hwnd)
@@ -286,7 +290,9 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
             KillTimer(hwnd, TurnTimer);
             return;
         }
-        var wait = LabelTurns.Wait(_turnClock.Elapsed, _every, _arts.Count, AnimationsOn(), TimeSpan.FromMilliseconds(16));
+        var wait = _rotation.Wait(_turnClock.Elapsed, _members, _every, TimeSpan.FromMilliseconds(16));
+        // Holding alone (the account asking, or the only one busy): no timer; a change of content wakes it.
+        if (wait == TimeSpan.MaxValue) { KillTimer(hwnd, TurnTimer); return; }
         SetTimer(hwnd, TurnTimer, (uint)Math.Clamp(wait.TotalMilliseconds, 10, 600_000), 0);
     }
 

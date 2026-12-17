@@ -122,6 +122,9 @@ public sealed class SessionWatch(string projectsFolder, string? askFolder)
     private readonly Dictionary<string, (long Length, long Modified, TurnPoint? Point)> _seen = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _live = new(StringComparer.OrdinalIgnoreCase);
 
+    /// When Claude Code last wrote to any session log here, as of the last Check (null: none found).
+    public DateTimeOffset? LastWrite { get; private set; }
+
     public ClaudeCodeState Check(DateTimeOffset now)
     {
         if (!Directory.Exists(projectsFolder)) return ClaudeCodeState.Idle;
@@ -139,6 +142,8 @@ public sealed class SessionWatch(string projectsFolder, string? askFolder)
                     try
                     {
                         info = new FileInfo(path);
+                        var written = new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero);
+                        if (LastWrite is not { } last || written > last) LastWrite = written;
                         if (info.LastWriteTimeUtc < since) continue;
                     }
                     catch (IOException) { continue; }

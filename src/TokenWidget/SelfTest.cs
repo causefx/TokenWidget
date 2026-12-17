@@ -872,6 +872,42 @@ public static partial class SelfTest
                 dots is [{ Clawd: null, Marker: ClawdColors.Coral }, { Clawd: null, Marker: var blue }] && blue == ClawdColors.Others[0]);
             Check("taking turns goes through every account",
                 App.LabelGroups(look, LabelAccounts.Turns).Select(g => g.Account).SequenceEqual(model.Accounts.Select(a => a.Account.Id)));
+            model.ClaudeCodeByAccount = new Dictionary<string, ClaudeCodeState> { [ClaudeAccount.DefaultId] = ClaudeCodeState.Working, ["selftest"] = ClaudeCodeState.NeedsApproval };
+            var ringing = App.LabelGroups(look, LabelAccounts.Turns);
+            Check("taking turns, the account Clawd rings for holds the label",
+                ringing is [{ Asking: false }, { Asking: true, Account: "selftest" }] && LabelTurns.InTurn([.. ringing.Select(g => g.Member)]) is [1]
+                && App.LabelGroups(LabelLook.Default, LabelAccounts.Turns).All(g => !g.Asking), string.Join(" / ", ringing.Select(g => g.Key)));
+            {
+                var (wasWrites, wasRose) = (model.ClaudeCodeLastWrite, work!.LastRose);
+                var at = model.Now;
+                model.ClaudeCodeByAccount = new Dictionary<string, ClaudeCodeState> { [ClaudeAccount.DefaultId] = ClaudeCodeState.Working, ["selftest"] = ClaudeCodeState.Idle };
+                model.ClaudeCodeLastWrite = new Dictionary<string, DateTimeOffset> { [ClaudeAccount.DefaultId] = at.AddMinutes(-2), ["selftest"] = at.AddHours(-3) };
+                work.LastRose = at.AddHours(-2);
+                var resting = App.LabelGroups(look, LabelAccounts.Turns);
+                work.LastRose = at.AddMinutes(-10);
+                var used = App.LabelGroups(look, LabelAccounts.Turns);
+                Check("an account with no Claude Code and no rise in its numbers for an hour sits out of the turns, and comes back when its numbers rise",
+                    resting is [{ Resting: false }, { Resting: true }] && LabelTurns.InTurn([.. resting.Select(g => g.Member)]) is [0]
+                    && used is [{ Resting: false }, { Resting: false }], $"{string.Join(" / ", resting.Select(g => g.Key))} then {string.Join(" / ", used.Select(g => g.Key))}");
+                work.Saw(at.AddMinutes(1), model.Accounts[0].State.Summary);
+                work.Saw(at.AddMinutes(2), work.State.Summary);
+                var rose = work.LastRose;
+                work.Saw(at.AddMinutes(3), model.Accounts[0].State.Summary);
+                Check("an account's numbers rising is use, a drop is not", rose == at.AddMinutes(2) && work.LastRose == at.AddMinutes(2), $"{rose} then {work.LastRose}");
+                (model.ClaudeCodeLastWrite, work.LastRose) = (wasWrites, wasRose);
+            }
+            {
+                // Without Clawd, taking turns still needs to know which accounts Claude Code is busy on.
+                var wasLabel = (Prefs.Current.TaskbarLabel, Prefs.Current.LabelMascot, Prefs.Current.LabelAccounts);
+                (Prefs.Current.TaskbarLabel, Prefs.Current.LabelMascot, Prefs.Current.LabelAccounts) = (true, false, "turns");
+                model.ClaudeCodeLastWrite = null;
+                new ClaudeWatch(model, window.DispatcherQueue).Check();
+                await Task.Delay(300);
+                var writes = model.ClaudeCodeLastWrite;
+                Check("taking turns without Clawd, the watch still reads when each account's Claude Code last wrote",
+                    writes is not null && writes.ContainsKey(ClaudeAccount.DefaultId) && writes.ContainsKey("selftest"), string.Join(", ", writes?.Select(p => $"{p.Key}={p.Value:t}") ?? []));
+                (Prefs.Current.TaskbarLabel, Prefs.Current.LabelMascot, Prefs.Current.LabelAccounts) = wasLabel;
+            }
             model.SetMascotColor("selftest", "#3FB97A");
             Check("a picked Clawd color reaches his Clawd and is saved",
                 App.LabelGroups(look, LabelAccounts.Side) is [_, { Clawd.Tint: 0x3FB97A }] && Prefs.Current.Accounts?.Any(a => a.Id == "selftest" && a.MascotColor == "#3FB97A") == true);

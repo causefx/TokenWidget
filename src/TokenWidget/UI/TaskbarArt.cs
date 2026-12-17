@@ -104,11 +104,14 @@ internal enum LabelAccounts { Shown, Side, Turns }
 
 /// One account on the label: its numbers, its Clawd (mood and color, when the look has him), and
 /// without Clawd a dot in its color (Marker, 0xRRGGBB) so two accounts' numbers tell apart.
-/// Account: its id, so a click on it can show that account.
-internal sealed record LabelGroup(IReadOnlyList<TaskbarItem> Items, ClawdShown? Clawd = null, uint? Marker = null, string Account = "")
+/// Account: its id, so a click on it can show that account. Asking (Claude Code waits on an approval,
+/// Clawd rings) and Resting (an hour without use) decide who takes turns (LabelTurns).
+internal sealed record LabelGroup(IReadOnlyList<TaskbarItem> Items, ClawdShown? Clawd = null, uint? Marker = null, string Account = "", bool Asking = false, bool Resting = false)
 {
-    /// Equal when they draw the same: the same numbers, Clawd and marker (Items compare by value).
-    public string Key => $"{Account}|{Clawd}|{Marker}|{string.Join(";", Items.Select(i => $"{i.Caption},{i.Value},{i.Fill:0.#},{i.Severity}"))}";
+    /// Equal when they draw and turn the same: the same numbers, Clawd, marker and turn (Items compare by value).
+    public string Key => $"{Account}|{Clawd}|{Marker}|{Asking}|{Resting}|{string.Join(";", Items.Select(i => $"{i.Caption},{i.Value},{i.Fill:0.#},{i.Severity}"))}";
+
+    public TurnMember Member => new(Account, Asking, Resting);
 }
 
 /// Where one account's part of the label lies along it (x on a bottom taskbar, y on a side one), in
