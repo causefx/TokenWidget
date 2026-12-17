@@ -32,7 +32,9 @@ public partial class App : Application
 
     private static TrayIcon? _tray, _weekTray;
     private static TaskbarLabel? _label;
-    private static IReadOnlyList<ClawdShown> _labelClawds = [];
+    /// What the label shows now (LabelGroup.Key of each account), so a clock tick or another account's
+    /// numbers redraw it only when something on it really changes.
+    private static string _labelKey = "";
     private static bool _quitting;
 
     public App()
@@ -155,10 +157,10 @@ public partial class App : Application
         {
             if (e.PropertyName is nameof(AppModel.State) or nameof(AppModel.Now) or nameof(AppModel.Selected)) UpdateTray();
             if (e.PropertyName is nameof(AppModel.State)) UpdateTaskbar();
-            // Clawd follows Claude Code (working, your turn, waiting for approval) and, with one per
-            // account, the other account's numbers and color too.
+            // Clawd follows Claude Code (working, your turn, waiting for approval), and with several
+            // accounts on the label the others' numbers, moods and colors move it too.
             else if (e.PropertyName is nameof(AppModel.ClaudeCode) or nameof(AppModel.ClaudeCodeByAccount) or nameof(AppModel.Now) or nameof(AppModel.Accounts)
-                && _labelClawds.Count > 0 && !Clawds(LabelLook.Current).SequenceEqual(_labelClawds)) UpdateTaskbar();
+                && _labelKey.Length > 0 && KeyOf(LabelGroups(LabelLook.Current, LabelMode())) != _labelKey) UpdateTaskbar();
         };
     }
 
@@ -174,7 +176,12 @@ public partial class App : Application
         {
             _label = new TaskbarLabel
             {
-                Open = () => MainWindow.DispatcherQueue.TryEnqueue(ShowWindow),
+                // A click on an account's numbers opens the window on that account.
+                Open = account => MainWindow.DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (account is not null && Model.HasSeveralAccounts) Model.Select(account);
+                    ShowWindow();
+                }),
                 Menu = (x, y) => MainWindow.DispatcherQueue.TryEnqueue(() => _tray?.ShowMenu(x, y)),
             };
         }
@@ -209,20 +216,43 @@ public partial class App : Application
         }
         _tray.SetIcon(Glyph(Model.Summary?.Session));
         _weekTray?.SetIcon(Glyph(Model.Summary?.Weekly));
-        // Kept even with the label off, so a clock tick only redraws when a Clawd's mood really changes.
-        _labelClawds = _label is not null ? Clawds(look) : [];
-        _label?.Show(new TaskbarLabel.Content(TaskbarArt.Items(Model.Summary, look), palette, look with { Mascots = _labelClawds.Count }, _labelClawds));
+        if (_label is null) { _labelKey = ""; return; }
+        var mode = LabelMode();
+        var groups = LabelGroups(look, mode);
+        _labelKey = KeyOf(groups);
+        _label.Show(new TaskbarLabel.Content(groups, palette, look, mode, TimeSpan.FromSeconds(Prefs.Current.LabelTurnSeconds)));
     }
 
-    /// Each Clawd on the label, in order: the shown account's alone, or with "one for each account"
-    /// two accounts' (AppModel.ClawdAccounts), each in his account's mood and color. Empty without Clawd.
-    internal static IReadOnlyList<ClawdShown> Clawds(LabelLook look)
+    private static string KeyOf(IReadOnlyList<LabelGroup> groups) => string.Join("\n", groups.Select(g => g.Key));
+
+    /// Which accounts the label shows (Settings > Taskbar): with one account always that one.
+    internal static LabelAccounts LabelMode() => !Model.HasSeveralAccounts ? LabelAccounts.Shown : Prefs.Current.LabelAccounts switch
     {
-        if (!look.Mascot) return [];
-        var accounts = Model.ClawdAccounts();
-        // One Clawd shows Claude Code at work on any account (as before accounts); one per account, his own.
-        if (accounts.Count == 1) return [new ClawdShown(MoodOf(Model), ClawdColors.Of(Model, Model.Selected))];
-        return [.. accounts.Select(a => new ClawdShown(MoodOf(Model, a, Model.ClaudeCodeOf(a)), ClawdColors.Of(Model, a)))];
+        "side" => LabelAccounts.Side,
+        "turns" => LabelAccounts.Turns,
+        // "A Clawd for each account", the switch this choice replaced.
+        null when Prefs.Current.LabelMascotEach => LabelAccounts.Side,
+        _ => LabelAccounts.Shown,
+    };
+
+    /// The label's accounts, in order, each with its numbers and its Clawd (mood and color) or, without
+    /// Clawd, a dot in its color when there are several. The shown account alone; two side by side
+    /// (AppModel.SideAccounts); every account taking turns.
+    internal static IReadOnlyList<LabelGroup> LabelGroups(LabelLook look, LabelAccounts mode)
+    {
+        IReadOnlyList<AccountUsage> accounts = mode switch
+        {
+            LabelAccounts.Side => Model.SideAccounts(),
+            LabelAccounts.Turns => Model.Accounts,
+            _ => [Model.Selected],
+        };
+        var several = accounts.Count > 1;
+        return [.. accounts.Select(a => new LabelGroup(
+            TaskbarArt.Items(a.State.Summary, look),
+            // One Clawd shows Claude Code at work on any account (as before accounts); one per account, his own.
+            look.Mascot ? new ClawdShown(several ? MoodOf(Model, a, Model.ClaudeCodeOf(a)) : MoodOf(Model), ClawdColors.Of(Model, a)) : null,
+            !look.Mascot && several ? ClawdColors.Of(Model, a) ?? ClawdColors.Coral : null,
+            a.Account.Id))];
     }
 
     /// Clawd's mood from what the app knows now: whether it can tell the usage at all, the fullest

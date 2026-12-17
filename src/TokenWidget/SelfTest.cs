@@ -144,15 +144,19 @@ public static partial class SelfTest
                 foreach (var scale in new[] { 1f, 1.5f })
                 foreach (var plate in new[] { false, true })
                 foreach (var names in new[] { LabelNames.Full, LabelNames.None })
-                foreach (var clawds in new[] { 0, 1, 2 })
+                foreach (var mascot in new[] { false, true })
+                foreach (var accounts in new[] { 1, 2 })
                 {
-                    var mascot = clawds > 0;
-                    var look = new LabelLook(style, size, LabelShow.Both, names, plate) { Mascot = mascot, Mascots = Math.Max(1, clawds) };
+                    // Two accounts side by side: each with his Clawd, or a dot without.
+                    var look = new LabelLook(style, size, LabelShow.Both, names, plate) { Mascot = mascot };
                     var styled = TaskbarArt.Items(model.Summary, look);
-                    using var flatLabel = TaskbarArt.Label(styled, palette, vertical: false, scale, 48 * scale, hover: false, look);
-                    using var sideLabel = TaskbarArt.Label(styled, palette, vertical: true, scale, 48 * scale, hover: false, look);
+                    IReadOnlyList<LabelGroup> groups = accounts == 1 ? [new LabelGroup(styled, mascot ? new ClawdShown(MascotMood.Calm, null) : null)]
+                        : [new LabelGroup(styled, mascot ? new ClawdShown(MascotMood.Calm, null) : null, mascot ? null : ClawdColors.Coral),
+                           new LabelGroup(styled, mascot ? new ClawdShown(MascotMood.Working, ClawdColors.Others[0]) : null, mascot ? null : ClawdColors.Others[0], "work")];
+                    using var flatLabel = TaskbarArt.Label(groups, palette, vertical: false, scale, 48 * scale, hover: false, look, poses: null);
+                    using var sideLabel = TaskbarArt.Label(groups, palette, vertical: true, scale, 48 * scale, hover: false, look, poses: null);
                     if (flatLabel.Height > 44 * scale || sideLabel.Width > 48 * scale)
-                        misfits.Add($"{style} {size} @{scale} {names}{(plate ? " plate" : "")}{(mascot ? $" {clawds} Clawd" : "")}: {flatLabel.Width}x{flatLabel.Height}, {sideLabel.Width}x{sideLabel.Height}");
+                        misfits.Add($"{style} {size} @{scale} {names}{(plate ? " plate" : "")}{(mascot ? " Clawd" : "")} x{accounts}: {flatLabel.Width}x{flatLabel.Height}, {sideLabel.Width}x{sideLabel.Height}");
                 }
         Check("every label style fits the taskbar", misfits.Count == 0, string.Join("; ", misfits));
         var sessionOnly = TaskbarArt.Items(model.Summary, LabelLook.Default with { Show = LabelShow.Session, Names = LabelNames.Short });
@@ -176,14 +180,36 @@ public static partial class SelfTest
                 $"{slot} in {withClawd.Width}x{withClawd.Height}, {ink} pixels of ink");
         }
         {
-            var two = LabelLook.Default with { Mascot = true, Mascots = 2 };
-            using var flatTwo = TaskbarArt.Label(items, palette, vertical: false, 1, 48, hover: false, two, out IReadOnlyList<MascotSlot> flatSlots);
-            using var sideTwo = TaskbarArt.Label(items, palette, vertical: true, 1, 48, hover: false, two, out IReadOnlyList<MascotSlot> sideSlots);
-            using var one = TaskbarArt.Label(items, palette, vertical: false, 1, 48, hover: false, LabelLook.Default with { Mascot = true });
-            Check("two Clawds stand side by side on a bottom taskbar and stack on a side one, the label no taller",
-                flatSlots is [var left, var right] && right.X >= left.X + left.Width && right.Y == left.Y && flatTwo.Height == one.Height && flatTwo.Width > one.Width
-                && sideSlots is [var t, var u] && u.Y >= t.Y + t.Height && sideTwo.Width <= 48,
-                $"{string.Join(" ", flatSlots)} | {string.Join(" ", sideSlots)}");
+            // Two accounts side by side: each group his Clawd before his own numbers, one after the other.
+            var two = LabelLook.Default with { Mascot = true };
+            IReadOnlyList<LabelGroup> groups = [new LabelGroup(items, new ClawdShown(MascotMood.Calm, null)), new LabelGroup(items, new ClawdShown(MascotMood.Working, ClawdColors.Others[0]), Account: "work")];
+            using var flatTwo = TaskbarArt.Label(groups, palette, vertical: false, 1, 48, hover: false, two, out IReadOnlyList<GroupPlace> flatPlaces);
+            using var sideTwo = TaskbarArt.Label(groups, palette, vertical: true, 1, 48, hover: false, two, out IReadOnlyList<GroupPlace> sidePlaces);
+            using var one = TaskbarArt.Label(items, palette, vertical: false, 1, 48, hover: false, two);
+            Check("two accounts stand side by side on a bottom taskbar and stack on a side one, each Clawd before his numbers, the label no taller",
+                flatPlaces is [{ Clawd: { } a } p1, { Clawd: { } b } q] && q.From >= p1.To && a.X >= p1.From && a.X + a.Width <= p1.To && b.X >= q.From && b.X + b.Width <= q.To
+                && a.Y == b.Y && flatTwo.Height == one.Height && flatTwo.Width > one.Width * 3 / 2
+                && sidePlaces is [{ Clawd: { } c1 } v, { Clawd: { } dd } w1] && w1.From >= v.To && c1.Y >= v.From && dd.Y >= w1.From && sideTwo.Width <= 48,
+                $"{string.Join(" ", flatPlaces)} | {string.Join(" ", sidePlaces)}, {flatTwo.Width} against {one.Width}");
+            // Without Clawd, a dot in each account's color tells them apart.
+            static int Dots(PixelCanvas art, uint color) => art.ToRgba().Chunk(4).Count(px => px[3] > 200 && Math.Abs(px[0] - (int)(color >> 16 & 0xFF)) < 12 && Math.Abs(px[1] - (int)(color >> 8 & 0xFF)) < 12 && Math.Abs(px[2] - (int)(color & 0xFF)) < 12);
+            using var dotted = TaskbarArt.Label([new LabelGroup(items, Marker: ClawdColors.Coral), new LabelGroup(items, Marker: ClawdColors.Others[0], Account: "work")],
+                palette, vertical: false, 1, 48, hover: false, LabelLook.Default, poses: null);
+            Check("without Clawd, each account's numbers start with a dot in its color",
+                Dots(dotted, ClawdColors.Coral) >= 20 && Dots(dotted, ClawdColors.Others[0]) >= 20, $"{Dots(dotted, ClawdColors.Coral)} coral, {Dots(dotted, ClawdColors.Others[0])} blue");
+        }
+        {
+            // Taking turns: the outgoing account slides out as the next slides in, each aligned to the
+            // taskbar's end, and a finished slide leaves the next one where the first was.
+            var (startX, startY) = TaskbarArt.TurnOffset(120, 40, 100, 40, 0, incoming: false, vertical: false);
+            var (halfOutX, _) = TaskbarArt.TurnOffset(120, 40, 100, 40, 0.5, incoming: false, vertical: false);
+            var (halfInX, _) = TaskbarArt.TurnOffset(120, 40, 80, 40, 0.5, incoming: true, vertical: false);
+            var (endX, _) = TaskbarArt.TurnOffset(120, 40, 80, 40, 1, incoming: true, vertical: false);
+            var (_, sideEndY) = TaskbarArt.TurnOffset(40, 120, 40, 90, 1, incoming: true, vertical: true);
+            var (_, sideHalfY) = TaskbarArt.TurnOffset(40, 120, 40, 90, 0.5, incoming: true, vertical: true);
+            Check("taking turns slides the next account in from the far side, each ending flush with the taskbar's end",
+                startX == 20 && startY == 0 && halfOutX < startX && halfInX > endX && endX == 40 && sideEndY == 30 && sideHalfY > sideEndY,
+                $"{startX},{halfOutX} in {halfInX},{endX}; side {sideHalfY},{sideEndY}");
         }
         {
             // Recolored: his coral body takes the color; the eyes, the red "!" and the bell keep theirs.
@@ -601,9 +627,9 @@ public static partial class SelfTest
         await Task.Delay(300);
         Check("turning Clawd on saves it and puts him in the preview", Prefs.Current.LabelMascot && preview.Width > plainWidth,
             $"preview {plainWidth} -> {preview.Width}");
-        Check("'A Clawd for each account' shows only with several accounts",
-            Find<CommunityToolkit.WinUI.Controls.SettingsCard>(window.RootElement).FirstOrDefault(c => c.Name == "ClawdEachCard")?.Visibility
-                == (model.HasSeveralAccounts ? Visibility.Visible : Visibility.Collapsed));
+        Check("the label's account choices show only with several accounts",
+            Find<CommunityToolkit.WinUI.Controls.SettingsCard>(window.RootElement).Where(c => c.Name is "LabelAccountsCard" or "LabelTurnsCard")
+                .All(c => c.Visibility == (model.HasSeveralAccounts ? Visibility.Visible : Visibility.Collapsed)));
         {
             var hookSwitch = Find<ToggleSwitch>(window.RootElement).First(s => s.Name == "ApprovalHookSwitch");
             var settingsFile = AppPaths.ClaudeSettings[0];
@@ -761,26 +787,40 @@ public static partial class SelfTest
         window.Show(SidebarPage.Usage.Id());
         await Task.Delay(300);
 
-        // With several accounts, Settings > Taskbar offers a Clawd for each account.
+        // With several accounts, Settings > Taskbar puts them side by side or in turns.
         {
             window.Show("settings-taskbar");
             await Task.Delay(300);
             Find<CommunityToolkit.WinUI.Controls.SettingsExpander>(window.RootElement).First(x => x.Name == "LabelExpander").IsExpanded = true;
             await Task.Delay(300);
             var mascotSwitch = Find<ToggleSwitch>(window.RootElement).First(s => s.Name == "LabelMascotSwitch");
-            var eachSwitch = Find<ToggleSwitch>(window.RootElement).First(s => s.Name == "ClawdEachSwitch");
-            var eachCard = Find<CommunityToolkit.WinUI.Controls.SettingsCard>(window.RootElement).First(c => c.Name == "ClawdEachCard");
+            var accountsBox = Find<ComboBox>(window.RootElement).First(b => b.Name == "LabelAccountsBox");
+            var turnsBox = Find<ComboBox>(window.RootElement).First(b => b.Name == "LabelTurnsBox");
+            var accountsCard = Find<CommunityToolkit.WinUI.Controls.SettingsCard>(window.RootElement).First(c => c.Name == "LabelAccountsCard");
+            var turnsCard = Find<CommunityToolkit.WinUI.Controls.SettingsCard>(window.RootElement).First(c => c.Name == "LabelTurnsCard");
             var preview = Find<Image>(window.RootElement).First(i => i.Name == "PreviewFlatImage");
             var wasMascot = mascotSwitch.IsOn;
+            var wasAccounts = (Prefs.Current.LabelAccounts, Prefs.Current.LabelTurnSeconds);
             mascotSwitch.IsOn = true;
             await Task.Delay(300);
             var oneWidth = preview.Width;
-            eachSwitch.IsOn = true;
+            var shownTurnsOff = accountsCard.Visibility == Visibility.Visible && !turnsCard.IsEnabled;
+            accountsBox.SelectedIndex = 1;
             await Task.Delay(300);
-            Check("with several accounts, 'A Clawd for each account' saves and puts two Clawds in the preview",
-                eachCard.Visibility == Visibility.Visible && eachCard.IsEnabled && Prefs.Current.LabelMascotEach && preview.Width > oneWidth,
-                $"preview {oneWidth} -> {preview.Width}");
-            eachSwitch.IsOn = false;
+            var sideWidth = preview.Width;
+            Check("with several accounts, 'Side by side' saves and puts both accounts in the preview",
+                shownTurnsOff && Prefs.Current.LabelAccounts == "side" && App.LabelMode() == LabelAccounts.Side && !Prefs.Current.LabelMascotEach
+                && sideWidth > oneWidth * 3 / 2 && !turnsCard.IsEnabled, $"preview {oneWidth} -> {sideWidth}");
+            accountsBox.SelectedIndex = 2;
+            await Task.Delay(300);
+            turnsBox.SelectedIndex = 0;
+            await Task.Delay(300);
+            Check("'Take turns' saves with its interval and shows one account at a time in the preview",
+                Prefs.Current.LabelAccounts == "turns" && App.LabelMode() == LabelAccounts.Turns && Prefs.Current.LabelTurnSeconds == LabelTurns.Choices[0]
+                && turnsCard.IsEnabled && preview.Width < sideWidth, $"preview {preview.Width}, every {Prefs.Current.LabelTurnSeconds} s");
+            accountsBox.SelectedIndex = 0;
+            await Task.Delay(200);
+            (Prefs.Current.LabelAccounts, Prefs.Current.LabelTurnSeconds) = wasAccounts;
             mascotSwitch.IsOn = wasMascot;
             await Task.Delay(200);
             window.Show(SidebarPage.Usage.Id());
@@ -811,20 +851,31 @@ public static partial class SelfTest
         // sessions) and color; one Clawd wears the shown account's color.
         {
             var look = LabelLook.Default with { Mascot = true };
-            var wasEach = Prefs.Current.LabelMascotEach;
+            var was = (Prefs.Current.LabelAccounts, Prefs.Current.LabelMascotEach);
             var wasStates = model.ClaudeCodeByAccount;
-            Check("one Clawd wears the shown account's color", App.Clawds(look) is [{ Tint: var tint }] && tint == ClawdColors.Others[0]);
-            Prefs.Current.LabelMascotEach = true;
+            Check("one Clawd wears the shown account's color, with its numbers",
+                App.LabelGroups(look, LabelAccounts.Shown) is [{ Clawd.Tint: var tint, Account: "selftest" } shownGroup] && tint == ClawdColors.Others[0]
+                && shownGroup.Items.SequenceEqual(TaskbarArt.Items(work!.State.Summary, look)));
+            (Prefs.Current.LabelAccounts, Prefs.Current.LabelMascotEach) = (null, true);
+            Check("'A Clawd for each account' from before becomes 'Side by side'", App.LabelMode() == LabelAccounts.Side);
             model.ClaudeCodeByAccount = new Dictionary<string, ClaudeCodeState> { [ClaudeAccount.DefaultId] = ClaudeCodeState.Working, ["selftest"] = ClaudeCodeState.Idle };
-            var both = App.Clawds(look);
-            Check("a Clawd for each account shows each account's own mood and color",
-                both is [var mine, var other] && mine.Tint is null && other.Tint == ClawdColors.Others[0]
-                && mine.Mood == App.MoodOf(model, model.Accounts[0], ClaudeCodeState.Working) && other.Mood == App.MoodOf(model, work!, ClaudeCodeState.Idle)
-                && mine.Mood != other.Mood, string.Join(", ", both));
+            var both = App.LabelGroups(look, LabelAccounts.Side);
+            Check("side by side, each account shows its own numbers, Clawd mood and color",
+                both is [{ Clawd: { } mine } m, { Clawd: { } other } o] && m.Account == ClaudeAccount.DefaultId && o.Account == "selftest"
+                && mine.Tint is null && other.Tint == ClawdColors.Others[0]
+                && m.Items.SequenceEqual(TaskbarArt.Items(model.Accounts[0].State.Summary, look)) && o.Items.SequenceEqual(TaskbarArt.Items(work!.State.Summary, look))
+                && !m.Items.SequenceEqual(o.Items)
+                && mine.Mood == App.MoodOf(model, model.Accounts[0], ClaudeCodeState.Working) && other.Mood == App.MoodOf(model, work, ClaudeCodeState.Idle)
+                && mine.Mood != other.Mood, string.Join(" / ", both.Select(g => g.Key)));
+            var dots = App.LabelGroups(LabelLook.Default, LabelAccounts.Side);
+            Check("without Clawd, each account gets a dot in its Clawd color",
+                dots is [{ Clawd: null, Marker: ClawdColors.Coral }, { Clawd: null, Marker: var blue }] && blue == ClawdColors.Others[0]);
+            Check("taking turns goes through every account",
+                App.LabelGroups(look, LabelAccounts.Turns).Select(g => g.Account).SequenceEqual(model.Accounts.Select(a => a.Account.Id)));
             model.SetMascotColor("selftest", "#3FB97A");
             Check("a picked Clawd color reaches his Clawd and is saved",
-                App.Clawds(look) is [_, { Tint: 0x3FB97A }] && Prefs.Current.Accounts?.Any(a => a.Id == "selftest" && a.MascotColor == "#3FB97A") == true);
-            Prefs.Current.LabelMascotEach = wasEach;
+                App.LabelGroups(look, LabelAccounts.Side) is [_, { Clawd.Tint: 0x3FB97A }] && Prefs.Current.Accounts?.Any(a => a.Id == "selftest" && a.MascotColor == "#3FB97A") == true);
+            (Prefs.Current.LabelAccounts, Prefs.Current.LabelMascotEach) = was;
             model.ClaudeCodeByAccount = wasStates;
         }
 

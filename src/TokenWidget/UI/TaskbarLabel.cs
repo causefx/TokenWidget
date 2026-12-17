@@ -14,12 +14,21 @@ namespace TokenWidget.UI;
 ///
 /// With Clawd on, his frames play on a second timer: each tick lays the next frame over the label
 /// drawn last and hands it to the window, nothing more. Between loops the timer waits out the rest;
-/// while the label is hidden, or with Windows' animation effects off, it stops. With a Clawd per
-/// account, each has his own player (his own mood and rests) and the timer wakes for whichever is due.
+/// while the label is hidden, or with Windows' animation effects off, it stops. With several accounts
+/// each account's Clawd has his own player (his own mood and rests) and the timer wakes for whichever is due.
+///
+/// Several accounts side by side make one label of all of them; when that would cover the app buttons it
+/// takes turns instead. Taking turns, each account's label is drawn once, in a box as large as the largest
+/// so the label never moves; a third timer holds each for the interval (LabelTurns) and slides to the next.
+/// The turns pause while the pointer is on the label and while it is hidden.
 internal sealed unsafe partial class TaskbarLabel : IDisposable
 {
-    /// Clawds: each Clawd's mood and color, in order (Look.ClawdCount of them), or empty without him.
-    public sealed record Content(IReadOnlyList<TaskbarItem> Items, TaskbarPalette Palette, LabelLook Look, IReadOnlyList<ClawdShown>? Clawds = null);
+    /// Groups: one per account shown (LabelGroup), each with its Clawd when the look has him. Accounts:
+    /// side by side or in turns, each held for Every.
+    public sealed record Content(IReadOnlyList<LabelGroup> Groups, TaskbarPalette Palette, LabelLook Look, LabelAccounts Accounts = LabelAccounts.Shown, TimeSpan Every = default)
+    {
+        public bool IsEmpty => Groups.All(g => g.Items.Count == 0) && !Look.Mascot;
+    }
 
     private static TaskbarLabel? _live;           // one label per process; the window procedure finds it here
     private readonly Thread _thread;
@@ -28,16 +37,21 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
     private nint _hwnd, _owner;
     private bool _hover, _shown;
     private (int X, int Y, int W, int H, object? Key) _last;
-    private PixelCanvas? _art;
-    private IReadOnlyList<MascotSlot> _slots = [];
+    /// One label of every group, or, taking turns, one per group. Places: where each group lies in it.
+    private readonly List<(PixelCanvas Art, IReadOnlyList<GroupPlace> Places)> _arts = [];
+    private bool _turning, _vertical;
+    private int _boxWidth, _boxHeight;
+    private TimeSpan _every;
+    private readonly System.Diagnostics.Stopwatch _turnClock = new();
     private readonly List<(MascotPlayer Player, uint? Tint, long Due)> _players = [];
     private bool _animating;
     private nint _dibDc, _dibBitmap, _dibOld;
     private uint* _dibBits;
     private int _dibWidth, _dibHeight;
 
-    /// Left click. Runs on the label's thread: hand it to the UI thread.
-    public Action? Open { get; set; }
+    /// Left click, with the account under the pointer (LabelGroup.Account). Runs on the label's thread:
+    /// hand it to the UI thread.
+    public Action<string?>? Open { get; set; }
 
     /// Right click, at a screen point. Runs on the label's thread.
     public Action<int, int>? Menu { get; set; }
@@ -86,7 +100,7 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        _art?.Dispose();
+        DisposeArts();
         FreeDib();
     }
 
@@ -108,21 +122,26 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
             case WM_TIMER when (nuint)wParam == AnimationTimer:
                 Animate(hwnd);
                 return true;
+            case WM_TIMER when (nuint)wParam == TurnTimer:
+                Turn(hwnd);
+                return true;
             case WM_TIMER or WM_APP_UPDATE or WM_SETTINGCHANGE or WM_DISPLAYCHANGE:
                 Place(hwnd, force: message != WM_TIMER);
                 return true;
             case WM_MOUSEMOVE when !_hover:
                 _hover = true;
+                _turnClock.Stop();
                 var track = new TRACKMOUSEEVENT { cbSize = (uint)sizeof(TRACKMOUSEEVENT), dwFlags = TME_LEAVE, hwndTrack = hwnd };
                 TrackMouseEvent(ref track);
                 Place(hwnd, force: true);
                 return true;
             case WM_MOUSELEAVE:
                 _hover = false;
+                if (_shown) _turnClock.Start();
                 Place(hwnd, force: true);
                 return true;
             case WM_LBUTTONUP:
-                Open?.Invoke();
+                Open?.Invoke(AccountAtPointer());
                 return true;
             case WM_RBUTTONUP:
                 GetCursorPos(out var point);
@@ -145,7 +164,7 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
     {
         var content = Volatile.Read(ref _content);
         var taskbar = FindWindowW("Shell_TrayWnd", null);
-        if (content is null || content.Items.Count == 0 && content.Clawds is not { Count: > 0 } || taskbar == 0 || FullScreenAppRunning()) { Hide(hwnd); return; }
+        if (content is null || content.IsEmpty || taskbar == 0 || FullScreenAppRunning()) { Hide(hwnd); return; }
 
         // Explorer restarted: a new taskbar window. Own that one instead.
         if (taskbar != _owner)
@@ -174,36 +193,113 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
 
         var scale = GetDpiForWindow(taskbar) / 96f;
         var key = (content, vertical, scale, thickness, _hover);
-        if (_art is null || force || !Equals(_last.Key, key))
-        {
-            _art?.Dispose();
-            _art = TaskbarArt.Label(content.Items, content.Palette, vertical, scale, thickness, _hover, content.Look, out _slots);
-        }
+        if (_arts.Count == 0 || force || !Equals(_last.Key, key))
+            Draw(content, vertical, scale, thickness, turns: content.Accounts == LabelAccounts.Turns);
         var gap = (int)MathF.Round(8 * scale);
-        int w = _art.Width, h = _art.Height;
-        var x = vertical ? bar.Left + (bar.Width - w) / 2 : area.Left - gap - w;
-        var y = vertical ? area.Top - gap - h : bar.Top + (bar.Height - h) / 2;
-
-        // Never over the app buttons: on a full taskbar there is no room, so stay hidden.
+        RECT apps = default;
         var tasks = FindWindowExW(taskbar, 0, "ReBarWindow32", null);
-        if (tasks != 0 && GetWindowRect(tasks, out var apps) && apps.Width > 0 && apps.Height > 0)
+        var hasApps = tasks != 0 && GetWindowRect(tasks, out apps) && apps.Width > 0 && apps.Height > 0;
+        int x, y, w, h;
+        while (true)
         {
-            var overlaps = vertical ? y < apps.Bottom && y + h > apps.Top : x < apps.Right && x + w > apps.Left;
-            if (overlaps) { Hide(hwnd); return; }
+            (w, h) = (_boxWidth, _boxHeight);
+            x = vertical ? bar.Left + (bar.Width - w) / 2 : area.Left - gap - w;
+            y = vertical ? area.Top - gap - h : bar.Top + (bar.Height - h) / 2;
+            // Never over the app buttons: accounts side by side take turns instead, and with no room
+            // even for one the label stays hidden.
+            var overlaps = hasApps && (vertical ? y < apps.Bottom && y + h > apps.Top : x < apps.Right && x + w > apps.Left);
+            if (!overlaps) break;
+            if (!_turning && content.Accounts == LabelAccounts.Side && content.Groups.Count > 1)
+            {
+                Draw(content, vertical, scale, thickness, turns: true);
+                continue;
+            }
+            Hide(hwnd);
+            return;
         }
 
         var wasShown = _shown;
         _shown = true;
-        Mascot(hwnd, content.Clawds ?? []);
+        if (!_hover) _turnClock.Start();
+        Mascot(hwnd, content.Look.Mascot ? [.. content.Groups.Select(g => g.Clawd)] : []);
         if (!force && wasShown && _last.X == x && _last.Y == y && _last.W == w && _last.H == h && Equals(_last.Key, key)) return;
         _last = (x, y, w, h, key);
         Present(hwnd);
         if (!wasShown) ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        ScheduleTurn(hwnd);
+    }
+
+    /// The label's pictures: all groups in one, or each on its own to take turns in a shared box.
+    private void Draw(Content content, bool vertical, float scale, float thickness, bool turns)
+    {
+        DisposeArts();
+        _vertical = vertical;
+        _turning = turns && content.Groups.Count > 1;
+        _every = content.Every > TimeSpan.Zero ? content.Every : TimeSpan.FromSeconds(LabelTurns.DefaultSeconds);
+        if (_turning)
+            foreach (var group in content.Groups)
+            {
+                var art = TaskbarArt.Label([group], content.Palette, vertical, scale, thickness, _hover, content.Look, out var places);
+                _arts.Add((art, places));
+            }
+        else
+        {
+            var art = TaskbarArt.Label(content.Groups, content.Palette, vertical, scale, thickness, _hover, content.Look, out var places);
+            _arts.Add((art, places));
+        }
+        _boxWidth = _arts.Max(a => a.Art.Width);
+        _boxHeight = _arts.Max(a => a.Art.Height);
+    }
+
+    private void DisposeArts()
+    {
+        foreach (var (art, _) in _arts) art.Dispose();
+        _arts.Clear();
+    }
+
+    /// Where the turns stand now: the account shown, the next, and how far the slide has come.
+    private (int Index, int Next, double Progress) TurnNow() =>
+        LabelTurns.At(_turnClock.Elapsed, _every, _arts.Count, AnimationsOn());
+
+    /// Wakes for the next change of the turns: the end of a hold, or the next frame of a slide.
+    private void ScheduleTurn(nint hwnd)
+    {
+        if (!_turning || !_shown || _hover) { KillTimer(hwnd, TurnTimer); return; }
+        var wait = LabelTurns.Wait(_turnClock.Elapsed, _every, _arts.Count, AnimationsOn(), TimeSpan.FromMilliseconds(16));
+        SetTimer(hwnd, TurnTimer, (uint)Math.Clamp(wait.TotalMilliseconds, 10, 600_000), 0);
+    }
+
+    private void Turn(nint hwnd)
+    {
+        if (!_turning || !_shown) { KillTimer(hwnd, TurnTimer); return; }
+        Present(hwnd);
+        ScheduleTurn(hwnd);
+    }
+
+    /// The account under the pointer: the one showing (or sliding in past halfway) when taking turns,
+    /// the part of the label under the pointer side by side.
+    private string? AccountAtPointer()
+    {
+        var groups = Volatile.Read(ref _content)?.Groups ?? [];
+        if (groups.Count == 0 || _arts.Count == 0) return null;
+        if (_turning)
+        {
+            var (index, next, progress) = TurnNow();
+            return groups[Math.Min(groups.Count - 1, progress > 0.5 ? next : index)].Account;
+        }
+        GetCursorPos(out var point);
+        var along = _vertical ? point.Y - _last.Y : point.X - _last.X;
+        var places = _arts[0].Places;
+        for (var g = 0; g < places.Count && g < groups.Count; g++)
+            if (along < places[g].To + (g + 1 < places.Count ? (places[g + 1].From - places[g].To) / 2 : int.MaxValue / 2)) return groups[g].Account;
+        return groups[^1].Account;
     }
 
     private void Hide(nint hwnd)
     {
         if (!_shown) return;
+        _turnClock.Stop();
+        KillTimer(hwnd, TurnTimer);
         StopAnimation(hwnd);
         ShowWindow(hwnd, SW_HIDE);
         _shown = false;
@@ -212,9 +308,9 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
 
     /// Follows each Clawd's mood: starts his loops, hands a new mood to his player, or stops them all.
     /// Cheap when nothing changed, so Place calls it every time.
-    private void Mascot(nint hwnd, IReadOnlyList<ClawdShown> clawds)
+    private void Mascot(nint hwnd, IReadOnlyList<ClawdShown?> clawds)
     {
-        var count = Math.Min(clawds.Count, _slots.Count);
+        var count = clawds.Count;
         if (count == 0 || !MascotArt.Available)
         {
             StopAnimation(hwnd);
@@ -226,7 +322,7 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
         var changed = false;
         for (var i = 0; i < count; i++)
         {
-            var wanted = clawds[i];
+            var wanted = clawds[i] ?? new ClawdShown(MascotMood.Calm, null);
             var fresh = i == _players.Count;
             if (fresh) _players.Add((new MascotPlayer(MascotArt.Clip, MascotArt.Fps), wanted.Tint, now));
             var (player, tint, due) = _players[i];
@@ -252,7 +348,7 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
     /// One tick: every Clawd whose time has come moves a frame; the timer then waits for the next one due.
     private void Animate(nint hwnd)
     {
-        if (_players.Count == 0 || !_shown || _art is null) { StopAnimation(hwnd); return; }
+        if (_players.Count == 0 || !_shown || _arts.Count == 0) { StopAnimation(hwnd); return; }
         var now = Environment.TickCount64;
         for (var i = 0; i < _players.Count; i++)
         {
@@ -284,24 +380,48 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
         return !SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0) || on != 0;
     }
 
-    /// The label drawn last with Clawd's current frame over it, handed to the layered window at its place.
+    /// The label drawn last with each Clawd's current frame over it (taking turns: the account shown,
+    /// and the next sliding in), handed to the layered window at its place.
     private void Present(nint hwnd)
     {
-        if (_art is not { } art) return;
-        EnsureDib(art.Width, art.Height);
-        Buffer.MemoryCopy(art.Pixels, _dibBits, art.Width * art.Height * 4, art.Width * art.Height * 4);
-        for (var i = 0; i < _players.Count && i < _slots.Count; i++)
+        if (_arts.Count == 0) return;
+        int width = _boxWidth, height = _boxHeight;
+        EnsureDib(width, height);
+        if (!_turning)
         {
-            var (player, tint, _) = _players[i];
-            var at = _slots[i];
+            var (art, places) = _arts[0];
+            Buffer.MemoryCopy(art.Pixels, _dibBits, width * height * 4L, width * height * 4L);
+            for (var g = 0; g < places.Count; g++) DrawClawd(g, places[g].Clawd, 0, 0);
+        }
+        else
+        {
+            // Alpha 1 everywhere, like a label: the whole box takes clicks.
+            new Span<uint>(_dibBits, width * height).Fill(0x01000000u);
+            var (index, next, progress) = TurnNow();
+            Lay(index, progress, incoming: false);
+            if (progress > 0) Lay(next, progress, incoming: true);
+        }
+
+        void Lay(int group, double progress, bool incoming)
+        {
+            var (art, places) = _arts[group];
+            var (dx, dy) = TaskbarArt.TurnOffset(width, height, art.Width, art.Height, progress, incoming, _vertical);
+            PixelCanvas.Copy(_dibBits, width, height, art, dx, dy);
+            DrawClawd(group, places[0].Clawd, dx, dy);
+        }
+
+        void DrawClawd(int group, MascotSlot? slot, int dx, int dy)
+        {
+            if (slot is not { } at || group >= _players.Count) return;
+            var (player, tint, _) = _players[group];
             if (MascotArt.Frame(player.Shown, player.Frame, at.Height, tint) is { } frame)
-                PixelCanvas.Blend(_dibBits, art.Width, art.Height, frame, at.Width, at.Height, at.X, at.Y);
+                PixelCanvas.Blend(_dibBits, width, height, frame, at.Width, at.Height, at.X + dx, at.Y + dy);
         }
         var screen = Win32.GetDC(0);
         try
         {
             var position = new POINT { X = _last.X, Y = _last.Y };
-            var size = new SIZE { Width = art.Width, Height = art.Height };
+            var size = new SIZE { Width = width, Height = height };
             var source = new POINT();
             var blend = new BLENDFUNCTION { BlendOp = 0, SourceConstantAlpha = 255, AlphaFormat = 1 /* AC_SRC_ALPHA */ };
             UpdateLayeredWindow(hwnd, screen, &position, &size, _dibDc, &source, 0, &blend, 2 /* ULW_ALPHA */);
@@ -346,7 +466,7 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
     private const uint WM_DESTROY = 0x2, WM_CLOSE = 0x10, WM_SETTINGCHANGE = 0x1A, WM_DISPLAYCHANGE = 0x7E, WM_TIMER = 0x113;
     private const uint WM_MOUSEMOVE = 0x200, WM_LBUTTONUP = 0x202, WM_RBUTTONUP = 0x205, WM_MOUSELEAVE = 0x2A3, WM_MOUSEACTIVATE = 0x21;
     private const uint WM_APP_UPDATE = 0x8001, TME_LEAVE = 0x2, SPI_GETCLIENTAREAANIMATION = 0x1042;
-    private const nuint AnimationTimer = 2;
+    private const nuint AnimationTimer = 2, TurnTimer = 3;
     private const int SW_HIDE = 0, SW_SHOWNOACTIVATE = 4, GWLP_HWNDPARENT = -8;
     private const nint MA_NOACTIVATE = 3, IDC_ARROW = 32512;
 

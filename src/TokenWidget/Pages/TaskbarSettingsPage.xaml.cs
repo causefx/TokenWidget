@@ -12,6 +12,12 @@ namespace TokenWidget.Pages;
 public sealed partial class TaskbarSettingsPage : Page
 {
     private bool _loading = true;
+    private readonly DispatcherTimer _previewTurns;
+    private int _previewTurn;
+
+    private static readonly (string Id, string Name)[] LabelAccountChoices = [("shown", "The shown account"), ("side", "Side by side"), ("turns", "Take turns")];
+
+    private static string AccountsId(LabelAccounts mode) => mode switch { LabelAccounts.Side => "side", LabelAccounts.Turns => "turns", _ => "shown" };
 
     public TaskbarSettingsPage()
     {
@@ -23,14 +29,23 @@ public sealed partial class TaskbarSettingsPage : Page
         Fill(LabelSizeBox, LabelSizes, Prefs.Current.LabelSize);
         LabelPlateSwitch.IsOn = Prefs.Current.LabelPlate;
         LabelMascotSwitch.IsOn = Prefs.Current.LabelMascot;
-        ClawdEachSwitch.IsOn = Prefs.Current.LabelMascotEach;
+        Fill(LabelAccountsBox, LabelAccountChoices, AccountsId(App.LabelMode()));
+        Fill(LabelTurnsBox, [.. LabelTurns.Choices.Select(s => (s.ToString(System.Globalization.CultureInfo.InvariantCulture), s < 60 ? $"{s} seconds" : "1 minute"))],
+            Prefs.Current.LabelTurnSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
         ApprovalHookSwitch.IsOn = ApprovalHookSetup.IsOn;
         ApprovalHookCard.IsEnabled = LabelMascotSwitch.IsOn;
-        ShowClawdEach();
+        ShowAccountChoices();
+        // Taking turns, the preview turns too (without the slide), at the interval picked.
+        _previewTurns = new DispatcherTimer();
+        _previewTurns.Tick += (_, _) => { _previewTurn++; DrawLabelPreview(); };
         Loaded += (_, _) => DrawLabelPreview();
         ActualThemeChanged += (_, _) => DrawLabelPreview();
         App.Model.PropertyChanged += OnModelForPreview;
-        Unloaded += (_, _) => App.Model.PropertyChanged -= OnModelForPreview;
+        Unloaded += (_, _) =>
+        {
+            App.Model.PropertyChanged -= OnModelForPreview;
+            _previewTurns.Stop();
+        };
 
         LabelSwitch.IsOn = Prefs.Current.TaskbarLabel;
         WeekIconSwitch.IsOn = Prefs.Current.WeekTrayIcon;
@@ -90,9 +105,14 @@ public sealed partial class TaskbarSettingsPage : Page
         prefs.LabelSize = Chosen(LabelSizeBox, prefs.LabelSize);
         prefs.LabelPlate = LabelPlateSwitch.IsOn;
         prefs.LabelMascot = LabelMascotSwitch.IsOn;
-        prefs.LabelMascotEach = ClawdEachSwitch.IsOn;
+        if (App.Model.HasSeveralAccounts)
+        {
+            prefs.LabelAccounts = Chosen(LabelAccountsBox, prefs.LabelAccounts ?? "shown");
+            prefs.LabelMascotEach = false;
+            prefs.LabelTurnSeconds = int.TryParse(Chosen(LabelTurnsBox, ""), out var seconds) ? seconds : prefs.LabelTurnSeconds;
+        }
         ApprovalHookCard.IsEnabled = LabelMascotSwitch.IsOn;
-        ShowClawdEach();
+        ShowAccountChoices();
         if (!AppPaths.IsOverridden) prefs.Save();
         App.UpdateTaskbar();
         DrawLabelPreview();
@@ -101,17 +121,20 @@ public sealed partial class TaskbarSettingsPage : Page
     private void OnModelForPreview(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(AppModel.State) or nameof(AppModel.Selected)) DrawLabelPreview();
-        if (e.PropertyName is nameof(AppModel.Accounts)) ShowClawdEach();
+        if (e.PropertyName is nameof(AppModel.Accounts))
+        {
+            ShowAccountChoices();
+            DrawLabelPreview();
+        }
     }
 
-    /// "A Clawd for each account" only means something with several accounts, and with Clawd on.
-    private void ShowClawdEach()
+    /// The accounts choices only mean something with several accounts; the interval only for turns.
+    private void ShowAccountChoices()
     {
-        var accounts = App.Model.Accounts.Count;
-        ClawdEachCard.Visibility = accounts > 1 ? Visibility.Visible : Visibility.Collapsed;
-        ClawdEachCard.IsEnabled = LabelMascotSwitch.IsOn;
-        ClawdEachCard.Description = "Two Clawds side by side" + (accounts > 2 ? " (the shown account's and your first other account's)" : "")
-            + ", each with his account's numbers, Claude Code sessions and color. Pick the colors in Settings › Accounts.";
+        var several = App.Model.HasSeveralAccounts ? Visibility.Visible : Visibility.Collapsed;
+        LabelAccountsCard.Visibility = several;
+        LabelTurnsCard.Visibility = several;
+        LabelTurnsCard.IsEnabled = App.LabelMode() == LabelAccounts.Turns;
     }
 
     /// The label drawn by the same code as the real one, on the taskbar's own color (not the app's):
@@ -121,18 +144,24 @@ public sealed partial class TaskbarSettingsPage : Page
         if (XamlRoot is null) return;
         var palette = TaskbarPalette.Current();
         var look = LabelLook.Current;
-        var items = TaskbarArt.Items(App.Model.Summary, look);
-        if (items.Count == 0) items = [new TaskbarItem("Session", "42%", 42, Severity.Normal), new TaskbarItem("Week", "68%", 68, Severity.Warning)];
+        var mode = App.LabelMode();
+        // Every account the label shows, each Clawd in the pose of his mood right now, in his color.
+        var groups = App.LabelGroups(look, mode);
+        IReadOnlyList<TaskbarItem> sample = [new TaskbarItem("Session", "42%", 42, Severity.Normal), new TaskbarItem("Week", "68%", 68, Severity.Warning)];
+        groups = [.. groups.Select(g => g.Items.Count == 0 ? g with { Items = sample } : g)];
+        if (mode == LabelAccounts.Turns && groups.Count > 1)
+        {
+            groups = [groups[_previewTurn % groups.Count]];
+            _previewTurns.Interval = TimeSpan.FromSeconds(Prefs.Current.LabelTurnSeconds);
+            if (!_previewTurns.IsEnabled) _previewTurns.Start();
+        }
+        else _previewTurns.Stop();
         var scale = (float)XamlRoot.RasterizationScale;
         var taskbar = new SolidColorBrush(UsageColors.ToColor(palette.Dark ? UsageColors.TaskbarDark : UsageColors.TaskbarLight));
         PreviewFlat.Background = taskbar;
         PreviewSide.Background = taskbar;
-        // Each Clawd holds the pose of his mood right now, in his account's color.
-        var clawds = App.Clawds(look);
-        look = look with { Mascots = Math.Max(1, clawds.Count) };
-        IReadOnlyList<MascotPose> poses = [.. clawds.Select(c => new MascotPose(c.Mood, MascotArt.Clip(c.Mood).Still, c.Tint))];
-        using (var flat = TaskbarArt.Label(items, palette, vertical: false, scale, 48 * scale, hover: false, look, poses)) Show(PreviewFlatImage, flat, scale);
-        using (var side = TaskbarArt.Label(items, palette, vertical: true, scale, 48 * scale, hover: false, look, poses)) Show(PreviewSideImage, side, scale);
+        using (var flat = TaskbarArt.Label(groups, palette, vertical: false, scale, 48 * scale, hover: false, look, poses: null)) Show(PreviewFlatImage, flat, scale);
+        using (var side = TaskbarArt.Label(groups, palette, vertical: true, scale, 48 * scale, hover: false, look, poses: null)) Show(PreviewSideImage, side, scale);
     }
 
     /// Pixels drawn at the screen's scale into an Image, at their size in epx.

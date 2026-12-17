@@ -50,6 +50,12 @@
                                     </Border>
                                 </StackPanel>
                             </toolkit:SettingsCard>
+                            <toolkit:SettingsCard x:Name="LabelAccountsCard" Description="Each account has its Clawd, or a dot in its color, before its numbers. Side by side takes turns when the taskbar has no room. Click an account to open it." Header="Accounts">
+                                <ComboBox x:Name="LabelAccountsBox" MinWidth="200" SelectionChanged="OnLabelLookChanged" />
+                            </toolkit:SettingsCard>
+                            <toolkit:SettingsCard x:Name="LabelTurnsCard" Description="How long each account stays before the next one slides in. It holds still while the pointer is on it." Header="Take turns every">
+                                <ComboBox x:Name="LabelTurnsBox" MinWidth="200" SelectionChanged="OnLabelLookChanged" />
+                            </toolkit:SettingsCard>
                             <toolkit:SettingsCard Header="Show">
                                 <ComboBox x:Name="LabelShowBox" MinWidth="200" SelectionChanged="OnLabelLookChanged" />
                             </toolkit:SettingsCard>
@@ -64,9 +70,6 @@
                             </toolkit:SettingsCard>
                             <toolkit:SettingsCard Description="Claude Code's mascot before the numbers. He works while Claude Code works, waves when it's your turn, sweats and panics near your limits, and sleeps until a limit resets." Header="Clawd">
                                 <ToggleSwitch x:Name="LabelMascotSwitch" Toggled="OnLabelLookToggled" />
-                            </toolkit:SettingsCard>
-                            <toolkit:SettingsCard x:Name="ClawdEachCard" Description="Two Clawds side by side, each with his account's numbers, Claude Code sessions and color. Pick the colors in Settings › Accounts." Header="A Clawd for each account">
-                                <ToggleSwitch x:Name="ClawdEachSwitch" Toggled="OnLabelLookToggled" />
                             </toolkit:SettingsCard>
                             <toolkit:SettingsCard x:Name="ApprovalHookCard" Description="Adds a hook to Claude Code's settings so Clawd rings a bell while Claude Code waits for you to allow a tool. It only notes which session asked. Starts with the next Claude Code session." Header="Ring when Claude Code needs approval">
                                 <ToggleSwitch x:Name="ApprovalHookSwitch" Toggled="OnApprovalHookToggled" />

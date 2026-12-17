@@ -159,6 +159,18 @@ internal sealed unsafe partial class PixelCanvas : IDisposable
         }
     }
 
+    /// A whole canvas copied (not blended) into a premultiplied BGRA buffer with its top left at
+    /// (left, top), clipped to it: the taskbar label's turns lay each account's label in its box.
+    public static void Copy(uint* target, int targetWidth, int targetHeight, PixelCanvas source, int left, int top)
+    {
+        source.Flush();
+        var from = Math.Max(0, -left);
+        var to = Math.Min(source.Width, targetWidth - left);
+        if (to <= from) return;
+        for (var y = Math.Max(0, -top); y < source.Height && top + y < targetHeight; y++)
+            Buffer.MemoryCopy(source.Pixels + y * source.Width + from, target + (top + y) * targetWidth + left + from, (to - from) * 4L, (to - from) * 4L);
+    }
+
     /// An image file (PNG) decoded by GDI+ into premultiplied BGRA. Any thread: the GDI+ bitmap
     /// lives only inside this call.
     public static (int Width, int Height, uint[] Pixels) Decode(string path)

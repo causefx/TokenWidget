@@ -195,13 +195,13 @@ public partial class AppModel : ObservableObject
         OnPropertyChanged(nameof(Accounts));
     }
 
-    /// The accounts with a Clawd of their own on the taskbar label: with "one for each account" on and
-    /// several accounts, the first other account and then the shown one, whose Clawd stands next to its
-    /// numbers; otherwise the shown one alone.
-    public IReadOnlyList<AccountUsage> ClawdAccounts()
+    /// The two accounts the taskbar label shows side by side: the first two, in their order (so they
+    /// keep their places when another is shown), always with the shown one.
+    public IReadOnlyList<AccountUsage> SideAccounts()
     {
-        if (!Prefs.Current.LabelMascotEach || Accounts.Count < 2) return [Selected];
-        return [Accounts.First(a => !ReferenceEquals(a, Selected)), Selected];
+        var two = Accounts.Take(2).ToList();
+        if (two.Count == 2 && !two.Contains(Selected)) two[1] = Selected;
+        return two;
     }
 
     /// The accounts at launch: the default folder (CLAUDE_CONFIG_DIR or %USERPROFILE%\.claude), the ones

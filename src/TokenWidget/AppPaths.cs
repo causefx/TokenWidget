@@ -92,8 +92,12 @@ public sealed class Prefs
     public bool LabelPlate { get; set; }
     /// Clawd, Claude Code's mascot, on the taskbar label, in a mood that follows the usage.
     public bool LabelMascot { get; set; }
-    /// With several accounts: a Clawd for each of two accounts on the label, side by side, not one.
+    /// The switch "A Clawd for each account" that LabelAccounts replaced: on reads as "side".
     public bool LabelMascotEach { get; set; }
+    /// With several accounts, the label shows "shown" (the account in the window), "side" (two side by
+    /// side) or "turns" (each in turn, LabelTurnSeconds apart). Null: shown.
+    public string? LabelAccounts { get; set; }
+    public int LabelTurnSeconds { get; set; } = TokenWidget.Core.Usage.LabelTurns.DefaultSeconds;
     /// The Claude Code accounts (Core/Usage/ClaudeAccount), the default one first. Null until a second one shows up.
     public List<AccountPrefs>? Accounts { get; set; }
     /// The account the window, the tray, the taskbar and the widget show ("" is the default one).

@@ -110,6 +110,7 @@ public static class Snapshot
                 WriteStyleSheet(model, dark, Path.Combine(dir, $"taskbar-styles-{(dark ? "dark" : "light")}.png"));
                 WriteMascotSheet(model, dark, Path.Combine(dir, $"taskbar-mascot-{(dark ? "dark" : "light")}.png"));
                 WriteClawdColorSheet(dark, Path.Combine(dir, $"taskbar-clawd-colors-{(dark ? "dark" : "light")}.png"));
+                WriteTurnsSheet(model, dark, Path.Combine(dir, $"taskbar-turns-{(dark ? "dark" : "light")}.png"));
             }
         }
         if (only is null || only.Any(o => o.StartsWith("settings", StringComparison.Ordinal)))
@@ -188,7 +189,7 @@ public static class Snapshot
     {
         var palette = UsageColors.IsWindows ? new TaskbarPalette(dark, dark ? 0xFF99C9FFu : 0xFF005FB8u) : TaskbarPalette.For(dark, UsageColors.Current);
         var bar = dark ? 0xFF1C1C1Cu : 0xFFEEEEEEu;
-        var looks = Enum.GetValues<LabelStyle>().Select(s => LabelLook.Default with { Style = s }).Concat(
+        List<(LabelLook Look, bool Two)> looks = Enum.GetValues<LabelStyle>().Select(s => LabelLook.Default with { Style = s }).Concat(
         [
             LabelLook.Default with { Names = LabelNames.Short },
             LabelLook.Default with { Names = LabelNames.None },
@@ -198,34 +199,44 @@ public static class Snapshot
             LabelLook.Default with { TextScale = 0.9f, Style = LabelStyle.Minimal, Plate = true },
             LabelLook.Default with { Mascot = true },
             LabelLook.Default with { Mascot = true, Style = LabelStyle.Compact, Plate = true },
-            LabelLook.Default with { Mascot = true, Mascots = 2 },
-            LabelLook.Default with { Mascot = true, Mascots = 2, Style = LabelStyle.Compact, Plate = true },
+        ]).Select(look => (Look: look, Two: false)).Concat(
+        [
+            // Two accounts side by side: with their Clawds (coral and blue), then with dots in their colors.
+            (LabelLook.Default with { Mascot = true }, true),
+            (LabelLook.Default with { Mascot = true, Style = LabelStyle.Compact, Plate = true }, true),
+            (LabelLook.Default, true),
+            (LabelLook.Default with { Style = LabelStyle.Minimal }, true),
         ]).ToList();
-        // Two Clawds: the default account's coral one and the next account's blue one.
-        IReadOnlyList<MascotPose> Poses(LabelLook look) => look.ClawdCount < 2 ? [] :
-            [new MascotPose(MascotMood.Calm, MascotArt.Clip(MascotMood.Calm).Still), new MascotPose(MascotMood.Working, MascotArt.Clip(MascotMood.Working).Still, ClawdColors.Others[0])];
-        const int rowHeight = 250;
-        using var sheet = new PixelCanvas(760, looks.Count * rowHeight + 16);
+        var rows = looks.Select(row => (Look: row.Look, Groups: Groups(model, row.Look, row.Two))).ToList();
+        // A row is as tall as its side-taskbar label at 150 %.
+        int RowHeight(IReadOnlyList<LabelGroup> groups, LabelLook look)
+        {
+            using var side = TaskbarArt.Label(groups, palette, vertical: true, 1.5f, 72, hover: false, look, poses: null);
+            return Math.Max(250, side.Height + 40);
+        }
+        var heights = rows.Select(r => RowHeight(r.Groups, r.Look)).ToList();
+        const int strip = 360;
+        using var sheet = new PixelCanvas(16 + strip * 2 + 32 + 48 + 24 + 72 + 16, heights.Sum() + 16);
         sheet.Clear(dark ? 0xFF2B2B2Bu : 0xFFF9F9F9u);
         var y = 16;
-        foreach (var look in looks)
+        for (var r = 0; r < rows.Count; r++)
         {
-            var items = TaskbarArt.Items(model.Summary, look);
+            var (look, groups) = rows[r];
+            var rowHeight = heights[r];
             var x = 16;
             foreach (var scale in new[] { 1f, 1.5f })
             {
                 var thickness = 48 * scale;
-                sheet.FillRoundRect(x, y, 240, thickness, 0, bar);
-                using var label = TaskbarArt.Label(items, palette, vertical: false, scale, thickness, hover: false, look, Poses(look));
-                Blit(sheet, label, x + 240 - 8 - label.Width, y + (int)(thickness - label.Height) / 2);
-                x += 256;
+                sheet.FillRoundRect(x, y, strip, thickness, 0, bar);
+                using var label = TaskbarArt.Label(groups, palette, vertical: false, scale, thickness, hover: false, look, poses: null);
+                Blit(sheet, label, x + strip - 8 - label.Width, y + (int)(thickness - label.Height) / 2);
+                x += strip + 16;
             }
-            x = 540;
             foreach (var scale in new[] { 1f, 1.5f })
             {
                 var thickness = 48 * scale;
                 sheet.FillRoundRect(x, y, thickness, rowHeight - 16, 0, bar);
-                using var label = TaskbarArt.Label(items, palette, vertical: true, scale, thickness, hover: false, look, Poses(look));
+                using var label = TaskbarArt.Label(groups, palette, vertical: true, scale, thickness, hover: false, look, poses: null);
                 Blit(sheet, label, x + (int)(thickness - label.Width) / 2, y + rowHeight - 16 - 8 - label.Height);
                 x += (int)thickness + 24;
             }
@@ -271,6 +282,78 @@ public static class Snapshot
             using (var side = TaskbarArt.Label(items, palette, vertical: true, 1, 48, hover: false, look, new MascotPose(mood, clip.Still)))
                 Blit(sheet, side, x + (48 - side.Width) / 2, y + rowHeight - 16 - 8 - side.Height);
             y += rowHeight;
+        }
+        File.WriteAllBytes(path, Widgets.BarImage.Png(sheet.ToRgba(), sheet.Width, sheet.Height));
+        AgentLog.Line($"SNAPSHOT {path}");
+    }
+
+    /// The label's groups for a snapshot: the seeded account alone, or with a second account (other
+    /// numbers, the blue Clawd at work, or a blue dot without Clawd) as two accounts show.
+    private static IReadOnlyList<LabelGroup> Groups(AppModel model, LabelLook look, bool two)
+    {
+        var items = TaskbarArt.Items(model.Summary, look);
+        var mine = new LabelGroup(items, look.Mascot ? new ClawdShown(MascotMood.Calm, null) : null, look.Mascot || !two ? null : ClawdColors.Coral);
+        if (!two) return [mine];
+        IReadOnlyList<TaskbarItem> theirs = [.. items.Select((i, k) => i with
+        {
+            Value = k == 0 ? "72%" : "46%", Fill = k == 0 ? 72 : 46, Percent = k == 0 ? 72 : 46, Severity = k == 0 ? Severity.Warning : Severity.Normal,
+        })];
+        return [mine, new LabelGroup(theirs, look.Mascot ? new ClawdShown(MascotMood.Working, ClawdColors.Others[0]) : null, look.Mascot ? null : ClawdColors.Others[0], "work")];
+    }
+
+    /// Two accounts taking turns: the slide from one to the next at 0, 25, 50, 75 and 100 %, on a bottom
+    /// taskbar and a side one, each in the shared box (outlined) the label keeps.
+    private static unsafe void WriteTurnsSheet(AppModel model, bool dark, string path)
+    {
+        var palette = UsageColors.IsWindows ? new TaskbarPalette(dark, dark ? 0xFF99C9FFu : 0xFF005FB8u) : TaskbarPalette.For(dark, UsageColors.Current);
+        var bar = dark ? 0xFF1C1C1Cu : 0xFFEEEEEEu;
+        var look = LabelLook.Default with { Mascot = true };
+        var groups = Groups(model, look, two: true);
+        double[] steps = [0, 0.25, 0.5, 0.75, 1];
+        using var sheet = new PixelCanvas(16 + steps.Length * 260, 16 + 64 + 16 + 260 + 16);
+        sheet.Clear(dark ? 0xFF2B2B2Bu : 0xFFF9F9F9u);
+        foreach (var vertical in new[] { false, true })
+        {
+            var arts = groups.Select(g =>
+            {
+                var art = TaskbarArt.Label([g], palette, vertical, 1, 48, hover: false, look, out var places);
+                return (Art: art, Places: places, Group: g);
+            }).ToList();
+            int boxWidth = arts.Max(a => a.Art.Width), boxHeight = arts.Max(a => a.Art.Height);
+            for (var s = 0; s < steps.Length; s++)
+            {
+                using var frame = new PixelCanvas(boxWidth, boxHeight);
+                frame.Clear(0x01000000u);
+                frame.Flush();
+                void Lay(int group, bool incoming)
+                {
+                    var (art, places, g) = arts[group];
+                    var (dx, dy) = TaskbarArt.TurnOffset(boxWidth, boxHeight, art.Width, art.Height, steps[s], incoming, vertical);
+                    PixelCanvas.Copy(frame.Pixels, boxWidth, boxHeight, art, dx, dy);
+                    var pose = TaskbarArt.StillOf(g.Clawd);
+                    if (places[0].Clawd is { } at && MascotArt.Frame(pose.Mood, pose.Frame, at.Height, pose.Tint) is { } clawd)
+                        PixelCanvas.Blend(frame.Pixels, boxWidth, boxHeight, clawd, at.Width, at.Height, at.X + dx, at.Y + dy);
+                }
+                if (steps[s] < 1) Lay(0, incoming: false);
+                if (steps[s] > 0) Lay(1, incoming: true);
+                var x = 16 + s * 260;
+                if (!vertical)
+                {
+                    sheet.FillRoundRect(x, 16, 240, 48, 0, bar);
+                    sheet.FillRoundRect(x + 240 - 8 - boxWidth - 1, 16 + (48 - boxHeight) / 2 - 1, boxWidth + 2, boxHeight + 2, 0, 0xFF808080u);
+                    sheet.FillRoundRect(x + 240 - 8 - boxWidth, 16 + (48 - boxHeight) / 2, boxWidth, boxHeight, 0, bar);
+                    Blit(sheet, frame, x + 240 - 8 - boxWidth, 16 + (48 - boxHeight) / 2);
+                }
+                else
+                {
+                    var top = 16 + 64 + 16;
+                    sheet.FillRoundRect(x, top, 48, 260, 0, bar);
+                    sheet.FillRoundRect(x + (48 - boxWidth) / 2 - 1, top + 260 - 8 - boxHeight - 1, boxWidth + 2, boxHeight + 2, 0, 0xFF808080u);
+                    sheet.FillRoundRect(x + (48 - boxWidth) / 2, top + 260 - 8 - boxHeight, boxWidth, boxHeight, 0, bar);
+                    Blit(sheet, frame, x + (48 - boxWidth) / 2, top + 260 - 8 - boxHeight);
+                }
+            }
+            foreach (var (art, _, _) in arts) art.Dispose();
         }
         File.WriteAllBytes(path, Widgets.BarImage.Png(sheet.ToRgba(), sheet.Width, sheet.Height));
         AgentLog.Line($"SNAPSHOT {path}");
