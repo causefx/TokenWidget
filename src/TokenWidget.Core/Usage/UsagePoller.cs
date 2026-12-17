@@ -61,7 +61,9 @@ public sealed class UsagePoller : IDisposable
         {
             _consecutiveRateLimits = hold.Count;
             _holdUntil = hold.Until;
-            if (hold.Until > _time.GetUtcNow())
+            // Paused, unless the saved answer is fresh anyway (Claude Code's copy came in during the pause).
+            var now = _time.GetUtcNow();
+            if (hold.Until > now && !(State.FetchedAt is { } at && now - at < Interval))
                 State = State with { Error = UsageErrorKind.RateLimited, ErrorMessage = "Anthropic asked to slow down.", RetryAt = hold.Until };
         }
     }
@@ -78,6 +80,13 @@ public sealed class UsagePoller : IDisposable
 
     /// Where the poller says what Anthropic answered when it refused (raw headers, never the token).
     public Action<string>? Log { get; set; }
+
+    /// Claude Code's own copy of the answer (ClaudeCodeUsageCache.Read). Claude Code asks the same
+    /// endpoint with the same token, so a newer copy is shown instead of asking: no request at all.
+    public Func<UsageSample?>? ClaudeCodeCopy { get; init; }
+
+    /// How often Claude Code's copy is looked at between requests: a file check, no request.
+    public static readonly TimeSpan CopyCheck = TimeSpan.FromMinutes(1);
 
     private UsageState FromStore()
     {
@@ -110,26 +119,55 @@ public sealed class UsagePoller : IDisposable
 
     private async Task LoopAsync(CancellationToken stop)
     {
+        TakeClaudeCodeCopy();
         while (!stop.IsCancellationRequested)
         {
             var wait = _nextAttempt - _time.GetUtcNow();
             if (wait > TimeSpan.Zero)
             {
+                if (ClaudeCodeCopy is not null && wait > CopyCheck) wait = CopyCheck;
                 bool poked;
                 try { poked = await _poke.WaitAsync(wait, stop).ConfigureAwait(false); }
                 catch (OperationCanceledException) { return; }
+                TakeClaudeCodeCopy();
+                var now = _time.GetUtcNow();
                 if (poked)
                 {
                     // A poke during a rate-limit pause waits for the pause to end: earlier retries fail.
-                    if (_holdUntil > _time.GetUtcNow()) continue;
+                    if (_holdUntil > now) continue;
                     // Pokes come in bursts (a file watcher fires several times per write; Refresh
-                    // pressed twice). Never ask Anthropic twice within MinimumGap.
-                    if (_time.GetUtcNow() - _lastAttempt < MinimumGap) continue;
+                    // pressed twice). Never ask Anthropic twice within MinimumGap, nor when the
+                    // answer on screen (ours or Claude Code's) is that recent.
+                    if (now - _lastAttempt < MinimumGap) continue;
+                    if (State.FetchedAt is { } recent && now - recent < MinimumGap) continue;
                 }
+                else if (now < _nextAttempt) continue;
             }
             await RefreshAsync(stop).ConfigureAwait(false);
             Drain();
         }
+    }
+
+    /// Shows Claude Code's copy when it is newer than the answer on screen, and moves the next
+    /// request to an interval after it. Returns whether it did.
+    private bool TakeClaudeCodeCopy()
+    {
+        if (ClaudeCodeCopy?.Invoke() is not { } copy) return false;
+        // A copy stamped in the future (a clock change) would hide every later answer.
+        if (copy.FetchedAt > _time.GetUtcNow() + TimeSpan.FromMinutes(1)) return false;
+        UsageResponse usage;
+        try { usage = UsageParser.Parse(copy.Json); }
+        catch (JsonException) { return false; }
+        _gate.Wait();
+        try
+        {
+            if (State.FetchedAt is { } shown && copy.FetchedAt <= shown) return false;
+            _store.Add(copy);
+            _nextAttempt = Later(copy.FetchedAt + Interval, _holdUntil);
+            Publish(new UsageState(usage, copy.FetchedAt, null, null, null, _readCredential()?.SubscriptionType ?? State.Plan, false));
+            return true;
+        }
+        finally { _gate.Release(); }
     }
 
     /// The shortest time between two requests, however often Refresh is asked for.

@@ -36,6 +36,24 @@ public static partial class SelfTest
         Check("the stored usage shows at launch", model.Summary is { Main.Count: 2 }, $"{model.Summary?.Main.Count ?? 0} windows");
         Check("the tray line names session and week", model.Summary?.TrayLine() == "Session 42% · Week 45%", model.Summary?.TrayLine() ?? "none");
 
+        // Claude Code's own copy of the answer, read from a sample next to the test store (never the real .claude.json):
+        // its time and numbers are kept, another account's copy is not.
+        var copyFile = AppPaths.Store + ".claude.json";
+        var copyAt = DateTimeOffset.UtcNow.AddMinutes(-3);
+        string CopyConfig(string account) => $$"""
+            {"oauthAccount":{"accountUuid":"{{account}}"},"cachedUsageUtilization":{"fetchedAtMs":{{copyAt.ToUnixTimeMilliseconds()}},"accountUuid":"a1",
+             "utilization":{"five_hour":{"utilization":12,"resets_at":null},"seven_day":{"utilization":34,"resets_at":null} } } }
+            """;
+        File.WriteAllText(copyFile, CopyConfig("a1"));
+        var claudeCopy = new ClaudeCodeUsageCache(copyFile).Read();
+        File.WriteAllText(copyFile, CopyConfig("a2"));
+        Core.UsageSample? otherAccount;
+        using (var stream = File.OpenRead(copyFile)) otherAccount = ClaudeCodeUsageCache.Parse(stream);
+        File.Delete(copyFile);
+        Check("Claude Code's copy of the usage is read with its own time, and only for the signed-in account",
+            claudeCopy is { } c && c.FetchedAt.ToUnixTimeMilliseconds() == copyAt.ToUnixTimeMilliseconds()
+            && UsageSummary.From(UsageParser.Parse(c.Json)).TrayLine() == "Session 12% · Week 34%" && otherAccount is null);
+
         window.Show(SidebarPage.Usage.Id());
         await Task.Delay(300);
         var texts = Find<TextBlock>(window.RootElement).Select(t => t.Text).ToList();

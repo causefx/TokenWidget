@@ -60,7 +60,12 @@ public partial class App : Application
             var client = new UsageClient(new HttpClient { Timeout = TimeSpan.FromSeconds(30) }, ClaudeCodeVersion.Detect);
             fetch = client.FetchAsync;
         }
-        var poller = new UsagePoller(() => IsTestRun ? null : ClaudeCredentialsFile.Read(configFolder), fetch, store) { Log = AgentLog.Line };
+        var poller = new UsagePoller(() => IsTestRun ? null : ClaudeCredentialsFile.Read(configFolder), fetch, store)
+        {
+            Log = AgentLog.Line,
+            // Claude Code's own copy of the answer: shown when newer, so the app asks Anthropic less.
+            ClaudeCodeCopy = IsTestRun ? null : new ClaudeCodeUsageCache(ClaudeCodeUsageCache.DefaultPath()).Read,
+        };
         Model = new AppModel(store, poller);
         MainWindow = new MainWindow(Model);
         // Claude Code's session logs on this PC: local files only. Test runs read the seeded copy.
