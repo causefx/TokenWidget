@@ -73,7 +73,7 @@
                     x:Name="Ring"
                     Width="{StaticResource RingSize}"
                     Height="{StaticResource RingSize}"
-                    Background="{ThemeResource ControlStrongFillColorDisabledBrush}"
+                    Background="{ThemeResource UsageTrackBrush}"
                     Foreground="{ThemeResource UsageNormalBrush}"
                     IsIndeterminate="False"
                     Maximum="100" />

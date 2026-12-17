@@ -10,22 +10,26 @@
                 <ResourceDictionary Source="ms-appx:///UI/Space.xaml" />
             </ResourceDictionary.MergedDictionaries>
             <!-- The usage colors (UI/UsageColors.cs). These are the "Windows" preset: the accent, then
-                 Windows' caution and critical colors. UsageColors.Apply swaps in another preset. -->
+                 Windows' caution and critical colors. UsageColors.Apply swaps in another preset.
+                 UsageTrackBrush is the empty part of rings and bars, until Settings picks a color. -->
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="UsageNormalBrush" Color="{ThemeResource SystemAccentColorDark1}" />
                     <SolidColorBrush x:Key="UsageWarningBrush" Color="{ThemeResource SystemFillColorCaution}" />
                     <SolidColorBrush x:Key="UsageCriticalBrush" Color="{ThemeResource SystemFillColorCritical}" />
+                    <SolidColorBrush x:Key="UsageTrackBrush" Color="{ThemeResource ControlStrongFillColorDisabled}" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="UsageNormalBrush" Color="{ThemeResource SystemAccentColorLight2}" />
                     <SolidColorBrush x:Key="UsageWarningBrush" Color="{ThemeResource SystemFillColorCaution}" />
                     <SolidColorBrush x:Key="UsageCriticalBrush" Color="{ThemeResource SystemFillColorCritical}" />
+                    <SolidColorBrush x:Key="UsageTrackBrush" Color="{ThemeResource ControlStrongFillColorDisabled}" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
                     <SolidColorBrush x:Key="UsageNormalBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                     <SolidColorBrush x:Key="UsageWarningBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                     <SolidColorBrush x:Key="UsageCriticalBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="UsageTrackBrush" Color="{ThemeResource SystemColorGrayTextColor}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>

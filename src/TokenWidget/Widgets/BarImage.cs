@@ -16,17 +16,18 @@ public static class BarImage
     public static readonly Rgba Red = new(232, 72, 77, 255);
     public static readonly Rgba Gray = new(140, 140, 150, 255);
 
-    private static readonly Dictionary<(int, int, int, Rgba), string> Cache = [];
+    private static readonly Dictionary<(int, int, int, Rgba, Rgba), string> Cache = [];
     private static readonly Lock CacheLock = new();
 
-    /// fill 0..100. Width and height in pixels (draw at 2x the size it shows).
-    public static string DataUri(double fill, Rgba color, int width = 600, int height = 16)
+    /// fill 0..100. Width and height in pixels (draw at 2x the size it shows). track: the empty part, Track when null.
+    public static string DataUri(double fill, Rgba color, Rgba? track = null, int width = 600, int height = 16)
     {
-        var key = (width, height, (int)Math.Round(Math.Clamp(fill, 0, 100) * 2), color);
+        var under = track ?? Track;
+        var key = (width, height, (int)Math.Round(Math.Clamp(fill, 0, 100) * 2), color, under);
         lock (CacheLock)
         {
             if (Cache.TryGetValue(key, out var hit)) return hit;
-            var uri = "data:image/png;base64," + Convert.ToBase64String(Png(Draw(fill, color, width, height), width, height));
+            var uri = "data:image/png;base64," + Convert.ToBase64String(Png(Draw(fill, color, under, width, height), width, height));
             if (Cache.Count > 512) Cache.Clear();
             Cache[key] = uri;
             return uri;
@@ -34,7 +35,7 @@ public static class BarImage
     }
 
     /// RGBA pixels: a full-width track and a filled part, both with round ends, 4x4 supersampled.
-    private static byte[] Draw(double fill, Rgba color, int width, int height)
+    private static byte[] Draw(double fill, Rgba color, Rgba track, int width, int height)
     {
         var pixels = new byte[width * height * 4];
         var radius = height / 2.0;
@@ -58,14 +59,14 @@ public static class BarImage
                 trackCover /= ss * ss;
                 fillCover /= ss * ss;
                 // The fill sits over the track: source-over, straight alpha.
-                var ta = Track.A / 255.0 * trackCover;
+                var ta = track.A / 255.0 * trackCover;
                 var fa = color.A / 255.0 * fillCover;
                 var a = fa + ta * (1 - fa);
                 var i = (y * width + x) * 4;
                 if (a <= 0) continue;
-                pixels[i] = (byte)Math.Round((color.R * fa + Track.R * ta * (1 - fa)) / a);
-                pixels[i + 1] = (byte)Math.Round((color.G * fa + Track.G * ta * (1 - fa)) / a);
-                pixels[i + 2] = (byte)Math.Round((color.B * fa + Track.B * ta * (1 - fa)) / a);
+                pixels[i] = (byte)Math.Round((color.R * fa + track.R * ta * (1 - fa)) / a);
+                pixels[i + 1] = (byte)Math.Round((color.G * fa + track.G * ta * (1 - fa)) / a);
+                pixels[i + 2] = (byte)Math.Round((color.B * fa + track.B * ta * (1 - fa)) / a);
                 pixels[i + 3] = (byte)Math.Round(a * 255);
             }
         }

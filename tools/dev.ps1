@@ -9,6 +9,7 @@ param(
     [Parameter(Mandatory = $true)][ValidateSet('build', 'selftest', 'snap')][string]$Do,
     [string[]]$Pages = @(),
     [string]$Colors = '',
+    [string]$Track = '',
     [string]$Seed = '1'
 )
 $name = 'TokenWidget'
@@ -26,7 +27,7 @@ if ($Do -eq 'build') { exit 0 }
 $env:APP_EXE = $exe
 try {
     if ($Do -eq 'selftest') { & "$PSScriptRoot\selftest.ps1" }
-    else { & "$PSScriptRoot\snap.ps1" -Pages $Pages -Colors $Colors -Seed $Seed }
+    else { & "$PSScriptRoot\snap.ps1" -Pages $Pages -Colors $Colors -Track $Track -Seed $Seed }
     exit $LASTEXITCODE
 }
 finally {

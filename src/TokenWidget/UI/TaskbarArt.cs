@@ -18,7 +18,9 @@ internal sealed record TaskbarPalette(bool Dark, uint Accent, uint Caution, uint
 
     public uint Text => Dark ? 0xFFFFFFFFu : 0xE4000000u;
     public uint Secondary => Dark ? 0xC5FFFFFFu : 0x9E000000u;
-    public uint Track => Dark ? 0x40FFFFFFu : 0x29000000u;
+    /// The empty part of rings and bars: the color picked in Settings > Usage colors, or a translucent gray.
+    /// Read once here, so the label's own thread never reads the settings.
+    public uint Track { get; init; } = UsageColors.Track is { } picked ? 0xFF000000u | picked : Dark ? 0x40FFFFFFu : 0x29000000u;
     public uint Hover => Dark ? 0x15FFFFFFu : 0x0F000000u;
     /// The soft rounded background behind the label, when Settings turns it on.
     public uint Plate => Dark ? 0x1FFFFFFFu : 0x14000000u;

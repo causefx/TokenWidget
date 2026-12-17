@@ -22,6 +22,7 @@ public sealed partial class ColorsSettingsPage : Page
         // Changing the colors flips the theme to repaint (Theme.Reapply): only the dots follow, so the
         // list is never rebuilt inside its own SelectionChanged.
         ActualThemeChanged += (_, _) => PaintDots();
+        TrackResetButton.Visibility = UsageColors.Track is null ? Visibility.Collapsed : Visibility.Visible;
         WarningBox.Value = UsageColors.Thresholds.Warning;
         CriticalBox.Value = UsageColors.Thresholds.Critical;
         _loading = false;
@@ -100,6 +101,44 @@ public sealed partial class ColorsSettingsPage : Page
             FillColorsBox();
         };
         flyout.ShowAt(button);
+    }
+
+    /// The background of rings and bars: one color on every surface, whatever the preset.
+    /// The picker starts from the color it shows on this page's cards.
+    private void OnPickTrack(object sender, RoutedEventArgs e)
+    {
+        var shown = UsageColors.TrackOn(ActualTheme == ElementTheme.Dark ? UsageColors.CardDark : UsageColors.CardLight);
+        var picker = new ColorPicker
+        {
+            Color = UsageColors.ToColor(shown),
+            IsAlphaEnabled = false,
+            IsMoreButtonVisible = false,
+            IsColorSliderVisible = true,
+            IsHexInputVisible = true,
+        };
+        var flyout = new Flyout { Content = picker };
+        flyout.Closed += (_, _) =>
+        {
+            var c = picker.Color;
+            var picked = UsageColors.Rgb(c.R, c.G, c.B);
+            if (picked == shown) return;
+            SetTrack(UsageColors.Hex(picked));
+        };
+        flyout.ShowAt(TrackButton);
+    }
+
+    private void OnResetTrack(object sender, RoutedEventArgs e)
+    {
+        SetTrack(null);
+        TrackButton.Focus(FocusState.Programmatic);
+    }
+
+    /// A "#RRGGBB" background, or null for Windows' gray.
+    internal void SetTrack(string? hex)
+    {
+        Prefs.Current.TrackColor = hex;
+        TrackResetButton.Visibility = hex is null ? Visibility.Collapsed : Visibility.Visible;
+        SaveAndApply();
     }
 
     /// The warning level stays below the critical one: moving one past the other pushes it along.

@@ -57,6 +57,8 @@ public sealed class Prefs
     public string UsageColors { get; set; } = UI.UsageColors.WindowsId;
     /// Normal, warning, critical as "#RRGGBB", once the person picks their own.
     public string[]? CustomColors { get; set; }
+    /// The empty part of rings and bars as "#RRGGBB", or null for Windows' translucent gray. Kept across presets.
+    public string? TrackColor { get; set; }
     /// Where bars turn the warning color, then the critical one (percent).
     public int WarningPercent { get; set; } = 60;
     public int CriticalPercent { get; set; } = 85;

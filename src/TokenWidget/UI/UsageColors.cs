@@ -23,7 +23,7 @@ public sealed record UsageColorSet(uint Normal, uint Warning, uint Critical)
 public sealed record UsageColorPreset(string Id, string Name, UsageColorSet? Dark, UsageColorSet? Light = null);
 
 /// The colors of rings, bars, tray icons, the taskbar label, and the widget's bars, and the levels
-/// where they change. XAML reads UsageNormalBrush, UsageWarningBrush, UsageCriticalBrush (App.xaml);
+/// where they change. XAML reads UsageNormalBrush, UsageWarningBrush, UsageCriticalBrush, UsageTrackBrush (App.xaml);
 /// Apply swaps them for a preset. Code that draws pixels asks Resolve for a color on a surface.
 public static class UsageColors
 {
@@ -65,6 +65,16 @@ public static class UsageColors
     public static UsageColorSet? Custom =>
         Prefs.Current.CustomColors is [var n, var w, var c] && Parse(n) is { } normal && Parse(w) is { } warning && Parse(c) is { } critical
             ? new(normal, warning, critical) : null;
+
+    /// The empty part of rings and bars the person picked (0xRRGGBB), or null for Windows' gray.
+    /// One color on every surface: it is the person's choice, so no contrast shading.
+    /// APP_TRACK=#RRGGBB overrides it for snapshots, like APP_COLORS.
+    public static uint? Track => Parse(Environment.GetEnvironmentVariable("APP_TRACK") ?? Prefs.Current.TrackColor);
+
+    /// The track as it shows on a surface, opaque: the picked color, or Windows' translucent gray
+    /// (ControlStrongFillColorDisabled) over it. What the picker starts from.
+    public static uint TrackOn(uint surface) =>
+        Track ?? (Luminance(surface) < 0.5 ? Mix(surface, 0xFFFFFF, 0x3F / 255.0) : Mix(surface, 0x000000, 0x51 / 255.0));
 
     public static UsageThresholds Thresholds => new UsageThresholds(Prefs.Current.WarningPercent, Prefs.Current.CriticalPercent).Valid();
 
@@ -153,15 +163,18 @@ public static class UsageColors
         hex is { Length: 7 } && hex[0] == '#' && uint.TryParse(hex.AsSpan(1), System.Globalization.NumberStyles.HexNumber, null, out var v) ? v : null;
 
     private static readonly string[] Keys = ["UsageNormalBrush", "UsageWarningBrush", "UsageCriticalBrush"];
+    private const string TrackKey = "UsageTrackBrush";
     private static readonly Dictionary<(string Theme, string Key), object> Originals = [];
 
     /// Points the app's usage brushes at the preset: Windows' theme brushes for "Windows", the
     /// preset's colors (shaded per theme) otherwise. High contrast keeps the system colors always.
+    /// The track brush takes the picked color, or goes back to Windows' gray.
     /// Call before the first window, or follow with Theme.Reapply.
     public static void Apply()
     {
         var themes = Application.Current.Resources.ThemeDictionaries;
         var preset = Current;
+        var track = Track;
         foreach (var (theme, surface) in new[] { ("Light", CardLight), ("Dark", CardDark) })
         {
             if (!themes.TryGetValue(theme, out var found) || found is not ResourceDictionary dict) continue;
@@ -174,6 +187,9 @@ public static class UsageColors
                 }
                 else dict[Keys[i]] = new SolidColorBrush(ToColor(Resolve(preset, (Severity)i, surface)));
             }
+            if (!Originals.ContainsKey((theme, TrackKey)) && dict.TryGetValue(TrackKey, out var originalTrack)) Originals[(theme, TrackKey)] = originalTrack;
+            if (track is { } picked) dict[TrackKey] = new SolidColorBrush(ToColor(picked));
+            else if (Originals.TryGetValue((theme, TrackKey), out var back)) dict[TrackKey] = back;
         }
     }
 }

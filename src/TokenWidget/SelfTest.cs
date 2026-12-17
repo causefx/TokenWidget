@@ -194,6 +194,26 @@ public static partial class SelfTest
             && UsageColors.Custom == new UsageColorSet(0x112233, 0x445566, 0x778899));
         Prefs.Current.CustomColors = null;
 
+        // The background of rings and bars: one picked color for the window, the taskbar, the tray and
+        // the widget, kept across presets, and Windows' gray back after a reset.
+        var windowsTrack = lightTheme["UsageTrackBrush"];
+        var grayTrack = TaskbarPalette.For(true, neon).Track;
+        Prefs.Current.TrackColor = "#3A2B1C";
+        Prefs.Current.UsageColors = "neon";
+        UsageColors.Apply();
+        var trackBrush = lightTheme["UsageTrackBrush"] as SolidColorBrush;
+        var savedTrack = JsonSerializer.Deserialize(JsonSerializer.Serialize(Prefs.Current, AppJson.Default.Prefs), AppJson.Default.Prefs)?.TrackColor;
+        Check("a picked background reaches the window, the taskbar, the tray and the widget",
+            trackBrush?.Color == UsageColors.ToColor(0x3A2B1C) && TaskbarPalette.For(true, neon).Track == 0xFF3A2B1Cu
+            && TaskbarPalette.For(false, UsageColors.Presets[0]).Track == 0xFF3A2B1Cu && WidgetCards.TrackColor() == new BarImage.Rgba(0x3A, 0x2B, 0x1C, 255)
+            && savedTrack == "#3A2B1C" && grayTrack == 0x40FFFFFFu,
+            $"brush {trackBrush?.Color}, taskbar {TaskbarPalette.For(true, neon).Track:X8}, saved {savedTrack}");
+        Prefs.Current.TrackColor = null;
+        Prefs.Current.UsageColors = UsageColors.WindowsId;
+        UsageColors.Apply();
+        Check("resetting the background brings back Windows' gray",
+            ReferenceEquals(lightTheme["UsageTrackBrush"], windowsTrack) && TaskbarPalette.For(true, neon).Track == grayTrack && WidgetCards.TrackColor() == BarImage.Track);
+
         // Every page opens, and every command in a command bar has a label and a shortcut.
         foreach (var page in Enum.GetValues<SidebarPage>())
         {
@@ -263,6 +283,8 @@ public static partial class SelfTest
         Check("picking a preset in Settings keeps it and repaints the swatch",
             (colorsBox.SelectedItem as ComboBoxItem)?.Tag as string == "neon" && Prefs.Current.UsageColors == "neon" && swatch?.Color == neonColor,
             $"{(colorsBox.SelectedItem as ComboBoxItem)?.Tag}, swatch {swatch?.Color}, want {neonColor}");
+        Check("Settings has a background color, with no reset until one is picked",
+            Find<Button>(window.RootElement).Any(b => b.Name == "TrackButton") && Find<Button>(window.RootElement).FirstOrDefault(b => b.Name == "TrackResetButton")?.Visibility == Visibility.Collapsed);
         window.Show(SidebarPage.Usage.Id());
         await Task.Delay(500);
         var ring = Find<ProgressRing>(window.RootElement).FirstOrDefault()?.Foreground as SolidColorBrush;

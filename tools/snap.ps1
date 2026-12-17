@@ -3,11 +3,12 @@
 #        tools/snap.ps1 -Pages usage,settings  ("settings" is every pane, "settings-taskbar" one)
 #        tools/snap.ps1 -Accent green       another accent from UI/Theme.cs
 #        tools/snap.ps1 -Colors neon        other usage colors from UI/UsageColors.cs
+#        tools/snap.ps1 -Track '#3A2B1C'  a picked background for rings and bars
 #        tools/snap.ps1 -Grid               draw the grid and the layout probes
 #        tools/snap.ps1 -Seed empty         another sample scenario from SeedData.cs (pro, max-models, ultra, empty)
 # Writes %TEMP%\TokenWidget-shots-<checkout>\<page>-light.png and -dark.png, each with a -layout.json.
 # -Pages is an array: PowerShell turns `-Pages usage,settings` into one before the script sees it.
-param([string[]]$Pages = @(), [string]$Accent = '', [string]$Colors = '', [string]$Seed = '1', [switch]$Grid)
+param([string[]]$Pages = @(), [string]$Accent = '', [string]$Colors = '', [string]$Track = '', [string]$Seed = '1', [switch]$Grid)
 . "$PSScriptRoot\common.ps1"
 $store = Join-Path $env:TEMP "$AppName-test-$(Split-Path (Split-Path $PSScriptRoot -Parent) -Leaf).db"
 $shots = Join-Path $env:TEMP "$AppName-shots-$(Split-Path (Split-Path $PSScriptRoot -Parent) -Leaf)"
@@ -18,6 +19,7 @@ $vars = @{ APP_STORE = $store; APP_SEED = $Seed; APP_SNAPSHOT = $shots }
 if ($Pages) { $vars.APP_SNAPSHOT_PAGES = $Pages -join ',' }
 if ($Accent) { $vars.APP_ACCENT = $Accent }
 if ($Colors) { $vars.APP_COLORS = $Colors }
+if ($Track) { $vars.APP_TRACK = $Track }
 if ($Grid) { $vars.APP_GRID = '1' }
 $code = Invoke-App -Environment $vars
 exit $code

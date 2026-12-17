@@ -48,6 +48,14 @@
                                     <Border Width="{StaticResource SpaceXxl}" Height="{StaticResource SpaceLg}" Background="{ThemeResource UsageCriticalBrush}" CornerRadius="{ThemeResource ControlCornerRadius}" />
                                 </Button>
                             </toolkit:SettingsCard>
+                            <toolkit:SettingsCard x:Name="TrackCard" Description="The empty part of rings and bars. Stays when you change colors above." Header="Background">
+                                <StackPanel Orientation="Horizontal" Spacing="{StaticResource SpaceSm}">
+                                    <Button x:Name="TrackResetButton" AutomationProperties.Name="Reset background color" Click="OnResetTrack" Content="Reset" ToolTipService.ToolTip="Back to Windows' gray" />
+                                    <Button x:Name="TrackButton" AutomationProperties.Name="Background color" Click="OnPickTrack">
+                                        <Border Width="{StaticResource SpaceXxl}" Height="{StaticResource SpaceLg}" Background="{ThemeResource UsageTrackBrush}" CornerRadius="{ThemeResource ControlCornerRadius}" />
+                                    </Button>
+                                </StackPanel>
+                            </toolkit:SettingsCard>
                         </toolkit:SettingsExpander.Items>
                     </toolkit:SettingsExpander>
                     <toolkit:SettingsCard Description="Bars and numbers turn the warning color at this percent." Header="Warning level">

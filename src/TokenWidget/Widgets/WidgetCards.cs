@@ -42,7 +42,7 @@ public static class WidgetCards
             {
                 body.Add(Row("Usage credits",
                     extra.IsUncapped ? $"${extra.SpentMajor:N2}" : $"{extra.Percent}%",
-                    extra.IsUncapped ? null : BarImage.DataUri(extra.Percent, ColorFor(extra.Percent))));
+                    extra.IsUncapped ? null : BarImage.DataUri(extra.Percent, ColorFor(extra.Percent), TrackColor())));
             }
             if (summary.Breakdown.Count > 0)
             {
@@ -87,7 +87,7 @@ public static class WidgetCards
                         color: UsageColors.Of(metric) switch { Severity.Critical => "Attention", Severity.Warning => "Warning", _ => "Default" }))
                 ),
             },
-            Image(BarImage.DataUri(metric.Fill, ColorFor(metric.Percent)))
+            Image(BarImage.DataUri(metric.Fill, ColorFor(metric.Percent), TrackColor()))
         );
 
         var reset = size == CardSize.Small
@@ -105,7 +105,7 @@ public static class WidgetCards
     }
 
     private static JsonNode CompactRow(UsageMetric metric, DateTimeOffset now) =>
-        Row($"{metric.Title} (week)", $"{metric.Percent}%", BarImage.DataUri(metric.Fill, ColorFor(metric.Percent)));
+        Row($"{metric.Title} (week)", $"{metric.Percent}%", BarImage.DataUri(metric.Fill, ColorFor(metric.Percent), TrackColor()));
 
     private static JsonNode Row(string title, string value, string? bar)
     {
@@ -134,6 +134,10 @@ public static class WidgetCards
         var rgb = UsageColors.Readable(UsageColors.Readable(preset.Dark[severity], UsageColors.BoardLight, 2), UsageColors.BoardDark, 2);
         return new((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
     }
+
+    /// The bars' empty part: the color picked in Settings, as it is, or the gray that shows on both boards.
+    public static BarImage.Rgba TrackColor() =>
+        UsageColors.Track is { } rgb ? new((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255) : BarImage.Track;
 
     private static string Card(JsonArray body, bool withActions, UsageState state)
     {
