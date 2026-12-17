@@ -5,12 +5,14 @@ namespace TokenWidget.Core.Usage;
 
 public enum UsageErrorKind { NoCredentials, TokenExpired, RateLimited, Http, Network, InvalidResponse }
 
-public sealed class UsageException(UsageErrorKind kind, string message, TimeSpan? retryAfter = null, int? statusCode = null)
+public sealed class UsageException(UsageErrorKind kind, string message, TimeSpan? retryAfter = null, int? statusCode = null, string? detail = null)
     : Exception(message)
 {
     public UsageErrorKind Kind { get; } = kind;
     public TimeSpan? RetryAfter { get; } = retryAfter;
     public int? StatusCode { get; } = statusCode;
+    /// For the log: the raw retry-after, x-should-retry and request-id headers. Never the token.
+    public string? Detail { get; } = detail;
 }
 
 /// The one call the app makes: GET api.anthropic.com/api/oauth/usage with the Claude Code token.
@@ -47,13 +49,22 @@ public sealed class UsageClient(HttpClient http, Func<string>? claudeCodeVersion
                 case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden:
                     throw new UsageException(UsageErrorKind.TokenExpired, "The Claude Code sign-in has expired.", statusCode: status);
                 case HttpStatusCode.TooManyRequests:
-                    throw new UsageException(UsageErrorKind.RateLimited, "Anthropic asked to slow down.", RetryAfterOf(response), status);
+                    throw new UsageException(UsageErrorKind.RateLimited, "Anthropic asked to slow down.", RetryAfterOf(response), status, DetailOf(response));
                 default:
-                    throw new UsageException(UsageErrorKind.Http, $"Anthropic answered HTTP {status}.", statusCode: status);
+                    // 5xx and 529 (overloaded) may carry a retry-after too: the poller waits at least that long.
+                    throw new UsageException(UsageErrorKind.Http, $"Anthropic answered HTTP {status}.", RetryAfterOf(response), status, DetailOf(response));
             }
         }
     }
 
+    private static string DetailOf(HttpResponseMessage response)
+    {
+        string Header(string name) => response.Headers.TryGetValues(name, out var v) ? string.Join(",", v) : "none";
+        return $"retry-after={Header("retry-after")} x-should-retry={Header("x-should-retry")} request-id={Header("request-id")}";
+    }
+
+    /// Anthropic's docs: retry-after is the number of seconds to wait; earlier retries might fail.
+    /// 0 or missing means no hint (the usage endpoint often sends 0), so the caller backs off on its own.
     private static TimeSpan? RetryAfterOf(HttpResponseMessage response)
     {
         var header = response.Headers.RetryAfter;

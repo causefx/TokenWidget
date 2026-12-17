@@ -6,6 +6,9 @@ namespace TokenWidget.Core;
 /// One saved usage answer: when it was fetched, and the raw JSON the API sent (no token, no email).
 public sealed record UsageSample(DateTimeOffset FetchedAt, string Json);
 
+/// A 429 pause: no request before Until; Count is how far up RateLimitBackoff's ladder it is.
+public sealed record RateLimitHold(DateTimeOffset Until, int Count);
+
 /// The database: every usage answer the app fetched, so the last one shows at once
 /// after a restart or while offline, and later screens can draw history.
 /// Schema changes go in Migrations, one step per version, and never edit a step that shipped.
@@ -61,6 +64,13 @@ public sealed class UsageStore : IDisposable
             offset INTEGER NOT NULL,
             length INTEGER NOT NULL,
             modified INTEGER NOT NULL
+        );
+        """,
+        // Small values that must outlive a restart, such as a rate-limit pause (RateLimitHold).
+        """
+        CREATE TABLE state (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
         );
         """,
     ];
@@ -206,6 +216,44 @@ public sealed class UsageStore : IDisposable
             cmd.Parameters.AddWithValue("$o", offset);
             cmd.Parameters.AddWithValue("$l", length);
             cmd.Parameters.AddWithValue("$m", modified);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    /// The rate-limit pause in force, kept so a restart (an update, the widget board's handover,
+    /// signing in) never asks Anthropic again before the pause ends or restarts the ladder.
+    public RateLimitHold? Hold()
+    {
+        lock (_lock)
+        {
+            using var cmd = _db.CreateCommand();
+            cmd.CommandText = "SELECT key, value FROM state WHERE key IN ('hold_until', 'hold_count');";
+            using var reader = cmd.ExecuteReader();
+            DateTimeOffset? until = null;
+            var count = 0;
+            while (reader.Read())
+            {
+                var value = reader.GetString(1);
+                if (reader.GetString(0) == "hold_until") until = Parse(value);
+                else count = int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : 0;
+            }
+            return until is { } u ? new RateLimitHold(u, count) : null;
+        }
+    }
+
+    /// Saves the pause, or clears it (null) after a good answer.
+    public void SetHold(RateLimitHold? hold)
+    {
+        lock (_lock)
+        {
+            using var cmd = _db.CreateCommand();
+            if (hold is null) cmd.CommandText = "DELETE FROM state WHERE key IN ('hold_until', 'hold_count');";
+            else
+            {
+                cmd.CommandText = "INSERT OR REPLACE INTO state (key, value) VALUES ('hold_until', $until), ('hold_count', $count);";
+                cmd.Parameters.AddWithValue("$until", Stamp(hold.Until));
+                cmd.Parameters.AddWithValue("$count", hold.Count.ToString(CultureInfo.InvariantCulture));
+            }
             cmd.ExecuteNonQuery();
         }
     }

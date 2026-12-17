@@ -212,6 +212,90 @@ public class PollerTests : IDisposable
     }
 
     [Fact]
+    public async Task APauseOutlivesARestartAndTheLadderGoesOn()
+    {
+        var limited = new UsagePoller.Fetcher((_, _) => throw new UsageException(UsageErrorKind.RateLimited, "slow down"));
+        DateTimeOffset firstUntil;
+        using (var store = new UsageStore(_path))
+        using (var poller = new UsagePoller(() => new ClaudeCredential("t", null, null), limited, store))
+        {
+            await poller.RefreshAsync(TestContext.Current.CancellationToken);
+            firstUntil = poller.State.RetryAt!.Value;
+            var hold = store.Hold()!;
+            Assert.Equal(1, hold.Count);
+            Assert.InRange(hold.Until - firstUntil, TimeSpan.FromMilliseconds(-1), TimeSpan.Zero); // kept to the millisecond
+        }
+
+        // The next copy (an update, the widget board's handover) shows the pause and asks nothing.
+        var calls = 0;
+        using (var store = new UsageStore(_path))
+        using (var poller = new UsagePoller(() => new ClaudeCredential("t", null, null), (_, _) =>
+        {
+            Interlocked.Increment(ref calls);
+            throw new UsageException(UsageErrorKind.RateLimited, "slow down");
+        }, store))
+        {
+            Assert.Equal(UsageErrorKind.RateLimited, poller.State.Error);
+            Assert.InRange(poller.State.RetryAt!.Value - firstUntil, TimeSpan.FromMilliseconds(-1), TimeSpan.Zero);
+            poller.Start();
+            poller.Poke();
+            await Task.Delay(300, TestContext.Current.CancellationToken);
+            Assert.Equal(0, Volatile.Read(ref calls));
+
+            // Once it does ask and is refused again, the wait doubles instead of starting over at 30 minutes.
+            await poller.RefreshAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(2, store.Hold()!.Count);
+            Assert.InRange((poller.State.RetryAt!.Value - DateTimeOffset.UtcNow).TotalMinutes, 59, 61);
+        }
+
+        // A good answer ends the pause for good.
+        using (var store = new UsageStore(_path))
+        using (var poller = new UsagePoller(() => new ClaudeCredential("t", null, null), (_, _) => Task.FromResult((Json, UsageParser.Parse(Json))), store))
+        {
+            await poller.RefreshAsync(TestContext.Current.CancellationToken);
+            Assert.Null(store.Hold());
+            Assert.Null(poller.State.Error);
+        }
+    }
+
+    [Fact]
+    public async Task ALaunchWithAFreshAnswerAsksNothing()
+    {
+        using var store = new UsageStore(_path);
+        store.Add(new UsageSample(DateTimeOffset.UtcNow.AddMinutes(-1), Json));
+        var calls = 0;
+        using var poller = new UsagePoller(() => new ClaudeCredential("t", null, null), (_, _) =>
+        {
+            Interlocked.Increment(ref calls);
+            return Task.FromResult((Json, UsageParser.Parse(Json)));
+        }, store);
+        poller.Start();
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        Assert.Equal(0, Volatile.Read(ref calls));
+        Assert.Equal(42, poller.State.Usage!.FiveHour!.Utilization);
+    }
+
+    [Fact]
+    public async Task AnExpiredTokenIsNeverSent()
+    {
+        using var store = new UsageStore(_path);
+        using var poller = new UsagePoller(() => new ClaudeCredential("t", DateTimeOffset.UtcNow.AddMinutes(-5), null),
+            (_, _) => throw new InvalidOperationException("must not fetch"), store);
+        await poller.RefreshAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(UsageErrorKind.TokenExpired, poller.State.Error);
+    }
+
+    [Fact]
+    public async Task AServerErrorsRetryAfterIsHonoured()
+    {
+        using var store = new UsageStore(_path);
+        using var poller = new UsagePoller(() => new ClaudeCredential("t", null, null),
+            (_, _) => throw new UsageException(UsageErrorKind.Http, "overloaded", TimeSpan.FromMinutes(20), 529), store);
+        await poller.RefreshAsync(TestContext.Current.CancellationToken);
+        Assert.InRange((poller.State.RetryAt!.Value - DateTimeOffset.UtcNow).TotalMinutes, 19, 21);
+    }
+
+    [Fact]
     public async Task NoCredentialsSaysHowToSignIn()
     {
         using var store = new UsageStore(_path);

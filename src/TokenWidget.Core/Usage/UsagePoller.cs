@@ -46,6 +46,8 @@ public sealed class UsagePoller : IDisposable
     private readonly CancellationTokenSource _stop = new();
     private int _consecutiveRateLimits;
     private DateTimeOffset _nextAttempt;
+    /// No request before this: the end of a 429 pause, kept in the store across restarts.
+    private DateTimeOffset _holdUntil;
 
     /// fetch null: offline mode (tests, snapshots), the poller only shows what the store holds.
     public UsagePoller(Func<ClaudeCredential?> readCredential, Fetcher? fetch, UsageStore store, TimeProvider? time = null)
@@ -55,6 +57,13 @@ public sealed class UsagePoller : IDisposable
         _store = store;
         _time = time ?? TimeProvider.System;
         State = FromStore();
+        if (_store.Hold() is { } hold)
+        {
+            _consecutiveRateLimits = hold.Count;
+            _holdUntil = hold.Until;
+            if (hold.Until > _time.GetUtcNow())
+                State = State with { Error = UsageErrorKind.RateLimited, ErrorMessage = "Anthropic asked to slow down.", RetryAt = hold.Until };
+        }
     }
 
     public UsageState State { get; private set; }
@@ -67,6 +76,9 @@ public sealed class UsagePoller : IDisposable
 
     public bool IsOffline => _fetch is null;
 
+    /// Where the poller says what Anthropic answered when it refused (raw headers, never the token).
+    public Action<string>? Log { get; set; }
+
     private UsageState FromStore()
     {
         var plan = _readCredential()?.SubscriptionType;
@@ -78,8 +90,13 @@ public sealed class UsagePoller : IDisposable
     public void Start()
     {
         if (_fetch is null) return;
+        // A restart asks no sooner than the running copy would have: not before a pause ends,
+        // and not while the saved answer is younger than the interval.
+        _nextAttempt = Later(State.FetchedAt is { } at ? at + Interval : DateTimeOffset.MinValue, _holdUntil);
         _ = Task.Run(() => LoopAsync(_stop.Token));
     }
+
+    private static DateTimeOffset Later(DateTimeOffset a, DateTimeOffset b) => a > b ? a : b;
 
     /// Ask for a refresh now (the Refresh button, or the credentials file changed). Ignored while backing off.
     public void Poke() => _poke.Release();
@@ -103,8 +120,8 @@ public sealed class UsagePoller : IDisposable
                 catch (OperationCanceledException) { return; }
                 if (poked)
                 {
-                    // A poke during a rate-limit backoff waits for the backoff to end.
-                    if (State.Error == UsageErrorKind.RateLimited && State.RetryAt > _time.GetUtcNow()) continue;
+                    // A poke during a rate-limit pause waits for the pause to end: earlier retries fail.
+                    if (_holdUntil > _time.GetUtcNow()) continue;
                     // Pokes come in bursts (a file watcher fires several times per write; Refresh
                     // pressed twice). Never ask Anthropic twice within MinimumGap.
                     if (_time.GetUtcNow() - _lastAttempt < MinimumGap) continue;
@@ -116,7 +133,9 @@ public sealed class UsagePoller : IDisposable
     }
 
     /// The shortest time between two requests, however often Refresh is asked for.
-    public static readonly TimeSpan MinimumGap = TimeSpan.FromSeconds(30);
+    /// The usage endpoint allows only a few requests per sign-in token, and Claude Code (and other
+    /// tools) spend from the same budget, so a few presses of Refresh must not empty it.
+    public static readonly TimeSpan MinimumGap = TimeSpan.FromMinutes(2);
 
     private DateTimeOffset _lastAttempt = DateTimeOffset.MinValue;
 
@@ -141,13 +160,22 @@ public sealed class UsagePoller : IDisposable
                 Fail(UsageErrorKind.NoCredentials, "No Claude Code sign-in found.", now + Interval);
                 return;
             }
+            // Claude Code says the token has expired: asking with it can only fail, and still counts.
+            // The credentials watcher tries again as soon as Claude Code writes a new one.
+            if (credential.IsExpired(now))
+            {
+                Fail(UsageErrorKind.TokenExpired, "The Claude Code sign-in has expired.", now + Interval);
+                return;
+            }
             Publish(State with { IsRefreshing = true, Plan = credential.SubscriptionType ?? State.Plan });
             try
             {
                 var (json, usage) = await _fetch(credential.Token, cancel).ConfigureAwait(false);
                 now = _time.GetUtcNow();
                 _store.Add(new UsageSample(now, json));
+                if (_consecutiveRateLimits != 0 || _holdUntil != default) _store.SetHold(null);
                 _consecutiveRateLimits = 0;
+                _holdUntil = default;
                 _nextAttempt = now + Interval;
                 Publish(new UsageState(usage, now, null, null, null, credential.SubscriptionType, false));
             }
@@ -155,11 +183,17 @@ public sealed class UsagePoller : IDisposable
             {
                 var (retryAt, count) = RateLimitBackoff.Next(_consecutiveRateLimits, e.RetryAfter, _time.GetUtcNow());
                 _consecutiveRateLimits = count;
+                _holdUntil = retryAt;
+                _store.SetHold(new RateLimitHold(retryAt, count));
+                Log?.Invoke($"USAGE 429 {e.Detail}, next try {retryAt:u} (ladder step {count})");
                 Fail(e.Kind, e.Message, retryAt);
             }
             catch (UsageException e)
             {
-                Fail(e.Kind, e.Message, _time.GetUtcNow() + Interval);
+                // A server error's retry-after, when longer than the interval, wins.
+                var wait = e.RetryAfter is { } r && r > Interval ? r : Interval;
+                if (e.StatusCode is >= 500) Log?.Invoke($"USAGE HTTP {e.StatusCode} {e.Detail}");
+                Fail(e.Kind, e.Message, _time.GetUtcNow() + wait);
             }
         }
         finally { _gate.Release(); }
