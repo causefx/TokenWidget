@@ -68,6 +68,15 @@ public static class Snapshot
                 expander.StartBringIntoView(new Microsoft.UI.Xaml.BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0 });
                 await Task.Delay(400);
                 await CaptureAsync(window, Path.Combine(dir, $"{open.File}-{mode}.png"));
+                // The color picker flyout, with "Pick from screen", on the first color.
+                if (page == "settings-colors" && SelfTest.Find<Microsoft.UI.Xaml.Controls.Button>(window.RootElement).FirstOrDefault(b => b.Name == "NormalButton") is { } normal)
+                {
+                    new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(normal).Invoke();
+                    await Task.Delay(600);
+                    await CaptureAsync(window, Path.Combine(dir, $"settings-colors-picker-{mode}.png"));
+                    SelfTest.Find<ColorsSettingsPage>(window.RootElement).FirstOrDefault()?.OpenPicker?.Hide();
+                    await Task.Delay(300);
+                }
                 expander.IsExpanded = false;
                 // The pane keeps its scroll position: start the next theme's capture at the top.
                 foreach (var scroller in SelfTest.Find<Microsoft.UI.Xaml.Controls.ScrollViewer>(window.RootElement)) scroller.ChangeView(null, 0, null, true);
@@ -82,6 +91,15 @@ public static class Snapshot
                 WriteStyleSheet(model, dark, Path.Combine(dir, $"taskbar-styles-{(dark ? "dark" : "light")}.png"));
                 WriteMascotSheet(model, dark, Path.Combine(dir, $"taskbar-mascot-{(dark ? "dark" : "light")}.png"));
             }
+        }
+        if (only is null || only.Any(o => o.StartsWith("settings", StringComparison.Ordinal)))
+        {
+            // The screen color picker draws over a frozen screen, outside the window: a sample sheet.
+            var (rgba, w, h, sample, _) = Eyedropper.PreviewSheet();
+            sample.Dispose();
+            var sheet = Path.Combine(dir, "eyedropper.png");
+            File.WriteAllBytes(sheet, Widgets.BarImage.Png(rgba, w, h));
+            AgentLog.Line($"SNAPSHOT {sheet}");
         }
         AgentLog.Line($"SNAPSHOT done {dir}");
         AgentLog.Exit(0);

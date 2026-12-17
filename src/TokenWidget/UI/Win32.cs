@@ -45,6 +45,9 @@ internal static partial class Win32
     [LibraryImport("gdi32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool DeleteObject(nint obj);
     [LibraryImport("gdi32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool DeleteDC(nint hdc);
     [LibraryImport("gdi32.dll")] public static partial nint CreateDIBSection(nint hdc, ref BITMAPINFOHEADER info, uint usage, out nint bits, nint section, uint offset);
+    [LibraryImport("dwmapi.dll")] public static partial int DwmFlush();
+    [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool ClientToScreen(nint hwnd, ref POINT point);
     [LibraryImport("dwmapi.dll")] public static partial int DwmGetWindowAttribute(nint hwnd, int attribute, out RECT value, int size);
 
     /// Windows only lets the foreground app hand out focus. Joining the input of the

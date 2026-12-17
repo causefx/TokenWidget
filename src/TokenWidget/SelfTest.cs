@@ -288,6 +288,48 @@ public static partial class SelfTest
             $"{(colorsBox.SelectedItem as ComboBoxItem)?.Tag}, swatch {swatch?.Color}, want {neonColor}");
         Check("Settings has a background color, with no reset until one is picked",
             Find<Button>(window.RootElement).Any(b => b.Name == "TrackButton") && Find<Button>(window.RootElement).FirstOrDefault(b => b.Name == "TrackResetButton")?.Visibility == Visibility.Collapsed);
+        // The screen color picker reads what is on screen: the swatch, through a real screen copy.
+        // One check for the channel order (the copy is B, G, R) and for the window's scale.
+        var normalSwatch = Find<Button>(window.RootElement).First(b => b.Name == "NormalButton").Content as Border;
+        Win32.ForceForeground(window.Handle());
+        await Task.Delay(300);
+        var swatchAt = normalSwatch!.TransformToVisual(null).TransformPoint(new Windows.Foundation.Point(normalSwatch.ActualWidth / 2, normalSwatch.ActualHeight / 2));
+        var rasterScale = normalSwatch.XamlRoot.RasterizationScale;
+        var origin = new Win32.POINT();
+        Win32.ClientToScreen(window.Handle(), ref origin);
+        int sx = origin.X + (int)Math.Round(swatchAt.X * rasterScale), sy = origin.Y + (int)Math.Round(swatchAt.Y * rasterScale);
+        uint? read;
+        using (var copy = Eyedropper.Frozen.Screen(sx, sy, 1, 1)) read = copy.ColorAt(sx, sy);
+        var want = UsageColors.Rgb(neonColor.R, neonColor.G, neonColor.B);
+        bool Near(uint a, uint b) => Math.Abs((int)(a >> 16) - (int)(b >> 16)) <= 2 && Math.Abs((int)((a >> 8) & 0xFF) - (int)((b >> 8) & 0xFF)) <= 2 && Math.Abs((int)(a & 0xFF) - (int)(b & 0xFF)) <= 2;
+        Check("the screen color picker reads the color on screen", read is { } got && Near(got, want), $"read {(read is { } r ? UsageColors.Hex(r) : "nothing")} at {sx},{sy}, want {UsageColors.Hex(want)}");
+
+        // Every color button's flyout offers "Pick from screen", with a name and a shortcut.
+        var colorsPage = Find<ColorsSettingsPage>(window.RootElement).First();
+        new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(Find<Button>(window.RootElement).First(b => b.Name == "TrackButton")).Invoke();
+        await Task.Delay(400);
+        var dropButton = (colorsPage.OpenPicker?.Content as StackPanel)?.Children.OfType<Button>().FirstOrDefault(b => b.Name == "PickFromScreenButton");
+        Check("the color picker has 'Pick from screen' with a name and a shortcut",
+            dropButton is not null && dropButton.KeyboardAccelerators.Count == 1 && !string.IsNullOrEmpty(Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(dropButton)));
+        colorsPage.OpenPicker?.Hide();
+        await Task.Delay(300);
+        Check("closing the picker unchanged keeps Windows' background", Prefs.Current.TrackColor is null);
+
+        // The loupe shows the pixel it will pick, in its middle cell and its swatch, and stays on the display.
+        var (sheetRgba, sheetW, sheetH, sample, pointers) = Eyedropper.PreviewSheet();
+        using (sample)
+        {
+            var bounds = new Win32.RECT { Right = sheetW, Bottom = sheetH };
+            var loupeOk = pointers.All(p =>
+            {
+                var panel = Eyedropper.PanelAt(p.X, p.Y, p.Scale, bounds);
+                var cell = (int)MathF.Round(16 * p.Scale);
+                var middle = Eyedropper.At(sheetRgba, sheetW, panel.Left + 5 * cell + cell / 2, panel.Top + 5 * cell + cell / 2);
+                return panel.Left >= 0 && panel.Top >= 0 && panel.Right <= sheetW && panel.Bottom <= sheetH && middle == sample.ColorAt(p.X, p.Y);
+            });
+            Check("the loupe shows the pixel it picks and stays on the display", loupeOk);
+        }
+
         window.Show(SidebarPage.Usage.Id());
         await Task.Delay(500);
         var ring = Find<ProgressRing>(window.RootElement).FirstOrDefault()?.Foreground as SolidColorBrush;
