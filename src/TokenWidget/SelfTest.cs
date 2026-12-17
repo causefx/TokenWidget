@@ -138,6 +138,11 @@ public static partial class SelfTest
         Check("Clawd's mood follows the usage", App.MoodOf(model) is MascotMood.Calm or MascotMood.Working
             && MascotRules.Mood(false, 100, Severity.Critical, ClaudeCodeState.Working) == MascotMood.Sleeping
             && MascotRules.Mood(false, 90, Severity.Critical, ClaudeCodeState.Idle) == MascotMood.Panic, App.MoodOf(model).ToString());
+        Check("Clawd still shows Claude Code at work or waiting for you near a limit",
+            MascotRules.Mood(false, 70, Severity.Warning, ClaudeCodeState.Working) == MascotMood.WorkingSweating
+            && MascotRules.Mood(false, 90, Severity.Critical, ClaudeCodeState.Working) == MascotMood.WorkingPanic
+            && MascotRules.Mood(false, 70, Severity.Warning, ClaudeCodeState.YourTurn) == MascotMood.YourTurnSweating
+            && MascotRules.Mood(false, 90, Severity.Critical, ClaudeCodeState.YourTurn) == MascotMood.YourTurnPanic);
         {
             var was = model.ClaudeCode;
             model.ClaudeCode = ClaudeCodeState.YourTurn;

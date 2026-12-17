@@ -35,6 +35,22 @@
     "approval": {
       "frames": 48,
       "still": 20
+    },
+    "workingpanic": {
+      "frames": 48,
+      "still": 39
+    },
+    "workingsweating": {
+      "frames": 48,
+      "still": 33
+    },
+    "yourturnsweating": {
+      "frames": 48,
+      "still": 16
+    },
+    "yourturnpanic": {
+      "frames": 48,
+      "still": 37
     }
   }
 }

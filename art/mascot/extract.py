@@ -13,15 +13,18 @@ import numpy as np
 from PIL import Image
 
 HERE = Path(__file__).parent
-STATES = ["calm", "working", "sweating", "panic", "sleeping", "confused", "yourturn", "approval"]
+STATES = ["calm", "working", "sweating", "panic", "sleeping", "confused", "yourturn", "approval",
+          "workingsweating", "workingpanic", "yourturnsweating", "yourturnpanic"]
 FPS = 12              # frames kept per second of video
 HEIGHT = 96           # sprite height in pixels: the label is about 40 epx tall, so this covers 225 %
 COLUMNS = 8           # frames per row in a sheet
 BODY = 0.5            # share of the sprite height the calm pose takes
 BELOW = 40            # source pixels under the feet where falling props fade out
 # The frame that shows each state best (held when animations are off); unlisted states take the frame
-# furthest from the start pose. yourturn: the bubble with its three dots; approval: the bell held up.
-STILL = {"calm": 0, "working": 33, "yourturn": 34, "approval": 20}
+# furthest from the start pose. yourturn: the bubble with its three dots; approval: the bell held up;
+# the combined moods: the working sparks or the bubble together with the drop or the red mark.
+STILL = {"calm": 0, "working": 33, "yourturn": 34, "approval": 20,
+         "workingsweating": 33, "workingpanic": 39, "yourturnsweating": 16, "yourturnpanic": 37}
 SHIP = HERE.parent.parent / "src" / "TokenWidget" / "Assets" / "Mascot"
 OUT = HERE / "out"
 
