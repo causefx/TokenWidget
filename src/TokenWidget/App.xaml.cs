@@ -19,7 +19,7 @@ namespace TokenWidget;
 //   APP_SEED=1 TokenWidget.exe              fill an empty %TEMP% store with a sample usage answer (tools/snap.ps1)
 //   APP_SEED=<scenario> ...                 pro (default), ultra, max-models, empty
 //   TokenWidget.exe --selftest              run the self-test on a %TEMP% store, exit 0 or 1 (tools/selftest.ps1)
-//   APP_ACCENT=<id> TokenWidget.exe         run with another accent from Theme.All (UI/Theme.cs)
+//   APP_ACCENT=<id> TokenWidget.exe         run with another accent from Theme.All (UI/Theme.cs), or a #RRGGBB one
 //   APP_COLORS=<id> TokenWidget.exe         run with other usage colors from UsageColors.Presets (UI/UsageColors.cs)
 //   APP_GRID=1 TokenWidget.exe              draw the 8 epx grid and the layout probes over the window
 //   APP_CLAUDE_PROJECTS=<dir> TokenWidget.exe   read Claude Code session logs from another folder (Activity page)
@@ -48,7 +48,7 @@ public partial class App : Application
     {
         // The accent must be in the resources before the first control loads.
         // Not in the constructor: Application.Current.Resources throws E_UNEXPECTED there.
-        Theme.ApplyAccent(Environment.GetEnvironmentVariable("APP_ACCENT") ?? Prefs.Current.Accent);
+        Theme.ApplyAccent(Theme.CurrentId);
         UsageColors.Apply();
 
         var store = new UsageStore(AppPaths.Store);

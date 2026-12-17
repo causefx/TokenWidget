@@ -13,6 +13,7 @@ public static class SettingsSections
         new("settings-usage", "Usage", "", typeof(UsageSettingsPage)),              // Refresh
         new("settings-taskbar", "Taskbar", "", typeof(TaskbarSettingsPage)),
         new("settings-colors", "Usage colors", "", typeof(ColorsSettingsPage)),
+        new("settings-activity-colors", "Activity colors", "", typeof(ActivityColorsSettingsPage)), // Personalize
         new("settings-widgets", "Widgets board", "", typeof(WidgetsSettingsPage)),
         new("settings-appearance", "Appearance", "", typeof(AppearanceSettingsPage)), // Color
         new("settings-about", "About", "", typeof(AboutSettingsPage)),               // Info

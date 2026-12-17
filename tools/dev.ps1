@@ -10,6 +10,9 @@ param(
     [string[]]$Pages = @(),
     [string]$Colors = '',
     [string]$Track = '',
+    [string]$Accent = '',
+    [string]$ActivityColor = '',
+    [string]$ActivityTrack = '',
     [string]$Seed = '1'
 )
 $name = 'TokenWidget'
@@ -27,7 +30,7 @@ if ($Do -eq 'build') { exit 0 }
 $env:APP_EXE = $exe
 try {
     if ($Do -eq 'selftest') { & "$PSScriptRoot\selftest.ps1" }
-    else { & "$PSScriptRoot\snap.ps1" -Pages $Pages -Colors $Colors -Track $Track -Seed $Seed }
+    else { & "$PSScriptRoot\snap.ps1" -Pages $Pages -Colors $Colors -Track $Track -Accent $Accent -ActivityColor $ActivityColor -ActivityTrack $ActivityTrack -Seed $Seed }
     exit $LASTEXITCODE
 }
 finally {

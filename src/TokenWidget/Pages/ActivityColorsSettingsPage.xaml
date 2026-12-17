@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="TokenWidget.Pages.ActivityColorsSettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:TokenWidget.Controls"
+    xmlns:toolkit="using:CommunityToolkit.WinUI.Controls"
+    xmlns:ui="using:TokenWidget.UI">
+
+    <!-- A pane under Settings, like Windows Settings: the title, then one card per setting. -->
+    <ScrollViewer>
+        <!-- The Grid centers the column. A ScrollViewer places a child with MaxWidth by its
+             desired width, so in a maximized window the column slides off the right edge. -->
+        <Grid>
+            <StackPanel
+                MaxWidth="{StaticResource ContentMaxWidth}"
+                Padding="{StaticResource PageMargin}"
+                ui:GridArea.Name="page"
+                ui:GridArea.Inset="{StaticResource SpaceXxl}">
+                <controls:SettingsTitle
+                    Margin="{StaticResource PageHeaderMargin}"
+                    Section="Activity colors"
+                    ui:GridProbe.Area="page"
+                    ui:GridProbe.Name="title" />
+
+                <StackPanel Spacing="{StaticResource SpaceXs}" ui:GridProbe.Area="page" ui:GridProbe.Name="cards">
+                    <toolkit:SettingsCard Description="The bars of the hour and day charts, and the days you used Claude Code. Until you pick one, the normal usage color." Header="Bars and days">
+                        <toolkit:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE9D2;" />
+                        </toolkit:SettingsCard.HeaderIcon>
+                        <StackPanel Orientation="Horizontal" Spacing="{StaticResource SpaceSm}">
+                            <Button x:Name="BarsResetButton" AutomationProperties.Name="Reset bars and days" Click="OnResetBars" Content="Reset" ToolTipService.ToolTip="Back to the normal usage color" />
+                            <Button x:Name="BarsButton" AutomationProperties.Name="Bars and days color" Click="OnPickBars">
+                                <Border Width="{StaticResource SpaceXxl}" Height="{StaticResource SpaceLg}" Background="{ThemeResource ActivityBarBrush}" CornerRadius="{ThemeResource ControlCornerRadius}" />
+                            </Button>
+                        </StackPanel>
+                    </toolkit:SettingsCard>
+                    <toolkit:SettingsCard Description="Behind the bars, and the days with no activity." Header="Background">
+                        <toolkit:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE790;" />
+                        </toolkit:SettingsCard.HeaderIcon>
+                        <StackPanel Orientation="Horizontal" Spacing="{StaticResource SpaceSm}">
+                            <Button x:Name="BackgroundResetButton" AutomationProperties.Name="Reset activity background" Click="OnResetBackground" Content="Reset" ToolTipService.ToolTip="Back to Windows' gray" />
+                            <Button x:Name="BackgroundButton" AutomationProperties.Name="Activity background color" Click="OnPickBackground">
+                                <Border
+                                    Width="{StaticResource SpaceXxl}"
+                                    Height="{StaticResource SpaceLg}"
+                                    Background="{ThemeResource ActivityCellTrackBrush}"
+                                    BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="{ThemeResource ControlCornerRadius}" />
+                            </Button>
+                        </StackPanel>
+                    </toolkit:SettingsCard>
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</Page>

@@ -195,27 +195,92 @@ public static partial class SelfTest
         Prefs.Current.CustomColors = null;
 
         // The background of rings and bars: one picked color for the window, the taskbar, the tray and
-        // the widget, kept across presets, and Windows' gray back after a reset.
+        // the widget, kept across presets, and Windows' gray back after a reset. Activity keeps its own.
         var windowsTrack = lightTheme["UsageTrackBrush"];
-        string[] trackKeys = ["UsageTrackBrush", "UsageBarTrackBrush", "UsageChartTrackBrush", "UsageCellTrackBrush"];
+        string[] trackKeys = ["UsageTrackBrush", "UsageBarTrackBrush"];
+        string[] activityKeys = ["ActivityTrackBrush", "ActivityCellTrackBrush", "ActivityBarBrush"];
         var windowsTracks = trackKeys.Select(k => lightTheme[k]).ToArray();
+        var windowsActivity = activityKeys.Select(k => lightTheme[k]).ToArray();
         var grayTrack = TaskbarPalette.For(true, neon).Track;
         Prefs.Current.TrackColor = "#3A2B1C";
         Prefs.Current.UsageColors = "neon";
         UsageColors.Apply();
         var trackBrush = lightTheme["UsageTrackBrush"] as SolidColorBrush;
         var allTracks = trackKeys.All(k => (lightTheme[k] as SolidColorBrush)?.Color == UsageColors.ToColor(0x3A2B1C));
+        var activityApart = activityKeys.Take(2).Select(k => lightTheme[k]).SequenceEqual(windowsActivity.Take(2));
         var savedTrack = JsonSerializer.Deserialize(JsonSerializer.Serialize(Prefs.Current, AppJson.Default.Prefs), AppJson.Default.Prefs)?.TrackColor;
-        Check("a picked background reaches the window, the activity charts, the taskbar, the tray and the widget",
+        Check("a picked background reaches the window, the taskbar, the tray and the widget",
             trackBrush?.Color == UsageColors.ToColor(0x3A2B1C) && allTracks && TaskbarPalette.For(true, neon).Track == 0xFF3A2B1Cu
             && TaskbarPalette.For(false, UsageColors.Presets[0]).Track == 0xFF3A2B1Cu && WidgetCards.TrackColor() == new BarImage.Rgba(0x3A, 0x2B, 0x1C, 255)
             && savedTrack == "#3A2B1C" && grayTrack == 0x40FFFFFFu,
             $"brush {trackBrush?.Color}, taskbar {TaskbarPalette.For(true, neon).Track:X8}, saved {savedTrack}");
+        Check("the ring and bar background leaves the Activity charts alone", activityApart);
+        Check("Activity's bars follow the normal usage color until one is picked",
+            ReferenceEquals(lightTheme["ActivityBarBrush"], lightTheme["UsageNormalBrush"]));
         Prefs.Current.TrackColor = null;
         Prefs.Current.UsageColors = UsageColors.WindowsId;
         UsageColors.Apply();
         Check("resetting the background brings back Windows' gray",
             ReferenceEquals(lightTheme["UsageTrackBrush"], windowsTrack) && trackKeys.Select(k => lightTheme[k]).SequenceEqual(windowsTracks) && TaskbarPalette.For(true, neon).Track == grayTrack && WidgetCards.TrackColor() == BarImage.Track);
+
+        // Activity colors: their own bars and background, which move nothing else, and a reset each.
+        var ringsBefore = trackKeys.Concat(["UsageNormalBrush"]).Select(k => lightTheme[k]).ToArray();
+        Prefs.Current.ActivityColor = "#FFE066";
+        Prefs.Current.ActivityTrackColor = "#1C2B3A";
+        UsageColors.Apply();
+        var barsBrush = lightTheme["ActivityBarBrush"] as SolidColorBrush;
+        var darkTheme = (ResourceDictionary)Application.Current.Resources.ThemeDictionaries["Dark"];
+        var savedActivity = JsonSerializer.Deserialize(JsonSerializer.Serialize(Prefs.Current, AppJson.Default.Prefs), AppJson.Default.Prefs);
+        Check("picked Activity colors reach the charts and stand out on each theme",
+            barsBrush?.Color == UsageColors.ToColor(UsageColors.ActivityOn(UsageColors.CardLight))
+            && UsageColors.Contrast(UsageColors.ActivityOn(UsageColors.CardLight), UsageColors.CardLight) >= UsageColors.GraphicContrast
+            && (darkTheme["ActivityBarBrush"] as SolidColorBrush)?.Color == UsageColors.ToColor(0xFFE066)
+            && activityKeys.Take(2).All(k => (lightTheme[k] as SolidColorBrush)?.Color == UsageColors.ToColor(0x1C2B3A))
+            && savedActivity?.ActivityColor == "#FFE066" && savedActivity.ActivityTrackColor == "#1C2B3A",
+            $"bars {barsBrush?.Color}");
+        Check("Activity colors leave the rings, the bars and the usage colors alone",
+            trackKeys.Concat(["UsageNormalBrush"]).Select(k => lightTheme[k]).SequenceEqual(ringsBefore) && TaskbarPalette.For(true, neon).Track == grayTrack);
+        Prefs.Current.ActivityColor = null;
+        Prefs.Current.ActivityTrackColor = null;
+        UsageColors.Apply();
+        Check("resetting Activity colors brings back the usage color and Windows' gray",
+            activityKeys.Take(2).Select(k => lightTheme[k]).SequenceEqual(windowsActivity.Take(2)) && ReferenceEquals(lightTheme["ActivityBarBrush"], lightTheme["UsageNormalBrush"]));
+
+        // A picked accent: shades text can sit on, the same color everywhere, and saved.
+        var presetsKept = Theme.All.Where(a => a.Base is not null).All(a =>
+        {
+            var c = UsageColors.Rgb(a.Base!.Value.R, a.Base.Value.G, a.Base.Value.B);
+            var shades = Theme.Shades(a.Base.Value);
+            return shades.Dark1 == UsageColors.ToColor(UsageColors.Mix(c, 0x000000, 0.15)) && shades.Dark2 == UsageColors.ToColor(UsageColors.Mix(c, 0x000000, 0.35))
+                && shades.Light2 == UsageColors.ToColor(UsageColors.Mix(c, 0xFFFFFF, 0.5)) && shades.Light3 == UsageColors.ToColor(UsageColors.Mix(c, 0xFFFFFF, 0.7));
+        });
+        Check("the accent presets keep their shades", presetsKept);
+        uint Rgb(Windows.UI.Color c) => UsageColors.Rgb(c.R, c.G, c.B);
+        var readable = new[] { 0xFFFF00u, 0xFFFFFFu, 0x000040u, 0x7FFFD4u }.All(pick =>
+        {
+            var shades = Theme.Shades(UsageColors.ToColor(pick));
+            return UsageColors.Contrast(Rgb(shades.Dark1), 0xFFFFFF) >= UsageColors.TextContrast
+                && UsageColors.Contrast(Rgb(shades.Dark2), Theme.WindowLight) >= UsageColors.TextContrast
+                && UsageColors.Contrast(Rgb(shades.Light2), 0x000000) >= UsageColors.TextContrast
+                && UsageColors.Contrast(Rgb(shades.Light3), Theme.WindowDark) >= UsageColors.TextContrast;
+        });
+        Check("a picked accent keeps text readable on buttons and as links, even yellow, white or navy", readable);
+        var accentWas = Prefs.Current.Accent;
+        Prefs.Current.AccentColor = "#E8C547";
+        Prefs.Current.Accent = Theme.CustomId;
+        Theme.ApplyAccent(Theme.CustomId);
+        var dark1 = Application.Current.Resources["SystemAccentColorDark1"] is Windows.UI.Color d1 ? Rgb(d1) : 0u;
+        var light2 = Application.Current.Resources["SystemAccentColorLight2"] is Windows.UI.Color l2 ? Rgb(l2) : 0u;
+        var savedAccent = JsonSerializer.Deserialize(JsonSerializer.Serialize(Prefs.Current, AppJson.Default.Prefs), AppJson.Default.Prefs);
+        Check("a picked accent reaches the window and the Windows usage colors, and is saved",
+            Environment.GetEnvironmentVariable("APP_ACCENT") is not null
+            || (dark1 == UsageColors.AccentShade(false) && light2 == UsageColors.AccentShade(true) && dark1 != 0
+                && Theme.Choices.Any(a => a.Id == Theme.CustomId) && savedAccent?.AccentColor == "#E8C547" && savedAccent.Accent == Theme.CustomId),
+            $"dark1 {UsageColors.Hex(dark1)} vs {UsageColors.Hex(UsageColors.AccentShade(false))}, light2 {UsageColors.Hex(light2)} vs {UsageColors.Hex(UsageColors.AccentShade(true))}");
+        Prefs.Current.Accent = accentWas;
+        Prefs.Current.AccentColor = null;
+        Theme.ApplyAccent(Theme.CurrentId);
+        Check("'Custom' accent shows only once a color is picked", Theme.Choices.All(a => a.Id != Theme.CustomId));
 
         // Every page opens, and every command in a command bar has a label and a shortcut.
         foreach (var page in Enum.GetValues<SidebarPage>())
@@ -319,27 +384,54 @@ public static partial class SelfTest
         await Task.Delay(300);
 
         // Every color button's flyout offers "Pick from screen", with a name and a shortcut.
-        var colorsPage = Find<ColorsSettingsPage>(window.RootElement).First();
         new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(Find<Button>(window.RootElement).First(b => b.Name == "TrackButton")).Invoke();
-        for (var i = 0; i < 40 && colorsPage.OpenPicker is null; i++) await Task.Delay(50);
+        for (var i = 0; i < 40 && ColorFlyout.Open is null; i++) await Task.Delay(50);
         await Task.Delay(300);
-        var dropButton = (colorsPage.OpenPicker?.Content as StackPanel)?.Children.OfType<Button>().FirstOrDefault(b => b.Name == "PickFromScreenButton");
+        var dropButton = (ColorFlyout.Open?.Content as StackPanel)?.Children.OfType<Button>().FirstOrDefault(b => b.Name == "PickFromScreenButton");
         Check("the color picker has 'Pick from screen' with a name and a shortcut",
             dropButton is not null && dropButton.KeyboardAccelerators.Count == 1 && !string.IsNullOrEmpty(Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(dropButton)));
         // From the flyout: it hides, the overlay opens, Escape brings the flyout back with the window in front.
         if (dropButton is not null) new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(dropButton).Invoke();
         nint fromFlyout = 0;
         for (var i = 0; i < 60 && fromFlyout == 0; i++) { await Task.Delay(50); fromFlyout = Win32.FindWindowW("TokenWidgetEyedropper", null); }
-        var hidWhilePicking = colorsPage.OpenPicker is null;
+        var hidWhilePicking = ColorFlyout.Open is null;
         if (fromFlyout != 0) Win32.PostMessageW(fromFlyout, 0x0100, 0x1B, 0);
-        for (var i = 0; i < 60 && colorsPage.OpenPicker is null; i++) await Task.Delay(50);
+        for (var i = 0; i < 60 && ColorFlyout.Open is null; i++) await Task.Delay(50);
         await Task.Delay(300);
         Check("'Pick from screen' hides the flyout and brings it back with the window in front",
-            fromFlyout != 0 && hidWhilePicking && colorsPage.OpenPicker is not null && Win32.GetForegroundWindow() == window.Handle(),
-            $"overlay {fromFlyout != 0}, hid {hidWhilePicking}, back {colorsPage.OpenPicker is not null}, front {Win32.GetForegroundWindow() == window.Handle()}");
-        colorsPage.OpenPicker?.Hide();
+            fromFlyout != 0 && hidWhilePicking && ColorFlyout.Open is not null && Win32.GetForegroundWindow() == window.Handle(),
+            $"overlay {fromFlyout != 0}, hid {hidWhilePicking}, back {ColorFlyout.Open is not null}, front {Win32.GetForegroundWindow() == window.Handle()}");
+        ColorFlyout.Open?.Hide();
         await Task.Delay(300);
         Check("closing the picker unchanged keeps Windows' background", Prefs.Current.TrackColor is null);
+
+        // The other color buttons open the same flyout: Activity's two, and the accent's.
+        window.Show("settings-activity-colors");
+        await Task.Delay(400);
+        Check("Settings has Activity colors, with no reset until one is picked",
+            new[] { "BarsButton", "BackgroundButton" }.All(n => Find<Button>(window.RootElement).Any(b => b.Name == n))
+            && new[] { "BarsResetButton", "BackgroundResetButton" }.All(n => Find<Button>(window.RootElement).FirstOrDefault(b => b.Name == n)?.Visibility == Visibility.Collapsed));
+        async Task<bool> OpensFlyout(string name)
+        {
+            if (Find<Button>(window.RootElement).FirstOrDefault(b => b.Name == name) is not { } button) return false;
+            new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(button).Invoke();
+            for (var i = 0; i < 40 && ColorFlyout.Open is null; i++) await Task.Delay(50);
+            await Task.Delay(200);
+            var has = (ColorFlyout.Open?.Content as StackPanel)?.Children.OfType<Button>().Any(b => b.Name == "PickFromScreenButton") == true;
+            ColorFlyout.Open?.Hide();
+            await Task.Delay(300);
+            return has;
+        }
+        var barsFlyout = await OpensFlyout("BarsButton");
+        var backgroundFlyout = await OpensFlyout("BackgroundButton");
+        Check("Activity's colors open the picker with 'Pick from screen', and closing it unchanged keeps the defaults",
+            barsFlyout && backgroundFlyout && Prefs.Current.ActivityColor is null && Prefs.Current.ActivityTrackColor is null);
+        window.Show("settings-appearance");
+        await Task.Delay(400);
+        var accentFlyout = await OpensFlyout("AccentButton");
+        Check("the accent has its own color picker with 'Pick from screen', and closing it unchanged keeps the accent",
+            accentFlyout && Prefs.Current.Accent == Theme.DefaultId && Prefs.Current.AccentColor is null
+            && Find<ComboBox>(window.RootElement).FirstOrDefault(b => b.Name == "AccentBox")?.Items.Count == Theme.All.Length);
 
         // The loupe shows the pixel it will pick, in its middle cell and its swatch, and stays on the display.
         var (sheetRgba, sheetW, sheetH, sample, pointers) = Eyedropper.PreviewSheet();

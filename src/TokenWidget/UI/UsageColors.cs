@@ -76,6 +76,23 @@ public static class UsageColors
     public static uint TrackOn(uint surface) =>
         Track ?? (Luminance(surface) < 0.5 ? Mix(surface, 0xFFFFFF, 0x3F / 255.0) : Mix(surface, 0x000000, 0x51 / 255.0));
 
+    /// The Activity charts' bars and days (0xRRGGBB), or null for the normal usage color. Shaded to 3:1 on
+    /// each theme like the custom usage colors. APP_ACTIVITY_COLOR=#RRGGBB overrides it for snapshots.
+    public static uint? Activity => Parse(Environment.GetEnvironmentVariable("APP_ACTIVITY_COLOR") ?? Prefs.Current.ActivityColor);
+
+    /// Behind the Activity charts' bars and their empty days (0xRRGGBB), or null for Windows' gray.
+    /// The person's choice, so no shading, like Track. APP_ACTIVITY_TRACK=#RRGGBB overrides it.
+    public static uint? ActivityTrack => Parse(Environment.GetEnvironmentVariable("APP_ACTIVITY_TRACK") ?? Prefs.Current.ActivityTrackColor);
+
+    /// The Activity bars as they show on a surface: the picked color shaded, or the normal usage color.
+    public static uint ActivityOn(uint surface) =>
+        Activity is { } picked ? Readable(picked, surface, GraphicContrast) : Resolve(Current, Severity.Normal, surface);
+
+    /// Behind the Activity bars as it shows on a surface: the picked color, or Windows' translucent
+    /// gray (SubtleFillColorSecondary) over it. What the picker starts from.
+    public static uint ActivityTrackOn(uint surface) =>
+        ActivityTrack ?? (Luminance(surface) < 0.5 ? Mix(surface, 0xFFFFFF, 0x0F / 255.0) : Mix(surface, 0x000000, 0x09 / 255.0));
+
     public static UsageThresholds Thresholds => new UsageThresholds(Prefs.Current.WarningPercent, Prefs.Current.CriticalPercent).Valid();
 
     public static Severity Of(double percent) => Thresholds.Of(percent);
@@ -103,13 +120,13 @@ public static class UsageColors
     /// The app's accent in the shade Windows fills with on that surface (Theme.ApplyAccent's shades).
     public static uint AccentShade(bool dark)
     {
-        var choice = Theme.All.FirstOrDefault(a => a.Id == (Environment.GetEnvironmentVariable("APP_ACCENT") ?? Prefs.Current.Accent))?.Base;
-        if (choice is not { } c)
+        if (Theme.BaseOf(Theme.CurrentId) is not { } c)
         {
             var w = new UISettings().GetColorValue(dark ? UIColorType.AccentLight2 : UIColorType.AccentDark1);
             return Rgb(w.R, w.G, w.B);
         }
-        return dark ? Mix(Rgb(c.R, c.G, c.B), 0xFFFFFF, 0.5) : Mix(Rgb(c.R, c.G, c.B), 0x000000, 0.15);
+        var shade = dark ? Theme.Shades(c).Light2 : Theme.Shades(c).Dark1;
+        return Rgb(shade.R, shade.G, shade.B);
     }
 
     /// The color moved toward black (on a light surface) or white (on a dark one) until it has
@@ -163,18 +180,22 @@ public static class UsageColors
         hex is { Length: 7 } && hex[0] == '#' && uint.TryParse(hex.AsSpan(1), System.Globalization.NumberStyles.HexNumber, null, out var v) ? v : null;
 
     private static readonly string[] Keys = ["UsageNormalBrush", "UsageWarningBrush", "UsageCriticalBrush"];
-    private static readonly string[] TrackKeys = ["UsageTrackBrush", "UsageBarTrackBrush", "UsageChartTrackBrush", "UsageCellTrackBrush"];
+    private static readonly string[] TrackKeys = ["UsageTrackBrush", "UsageBarTrackBrush"];
+    private static readonly string[] ActivityTrackKeys = ["ActivityTrackBrush", "ActivityCellTrackBrush"];
+    public const string ActivityBarKey = "ActivityBarBrush";
     private static readonly Dictionary<(string Theme, string Key), object> Originals = [];
 
     /// Points the app's usage brushes at the preset: Windows' theme brushes for "Windows", the
     /// preset's colors (shaded per theme) otherwise. High contrast keeps the system colors always.
-    /// The track brush takes the picked color, or goes back to Windows' gray.
+    /// The track brushes take the picked color, or go back to Windows' gray; Activity's take their own.
     /// Call before the first window, or follow with Theme.Reapply.
     public static void Apply()
     {
         var themes = Application.Current.Resources.ThemeDictionaries;
         var preset = Current;
         var track = Track;
+        var activityTrack = ActivityTrack;
+        var activity = Activity;
         foreach (var (theme, surface) in new[] { ("Light", CardLight), ("Dark", CardDark) })
         {
             if (!themes.TryGetValue(theme, out var found) || found is not ResourceDictionary dict) continue;
@@ -187,12 +208,21 @@ public static class UsageColors
                 }
                 else dict[Keys[i]] = new SolidColorBrush(ToColor(Resolve(preset, (Severity)i, surface)));
             }
-            foreach (var key in TrackKeys)
-            {
-                if (!Originals.ContainsKey((theme, key)) && dict.TryGetValue(key, out var originalTrack)) Originals[(theme, key)] = originalTrack;
-                if (track is { } picked) dict[key] = new SolidColorBrush(ToColor(picked));
-                else if (Originals.TryGetValue((theme, key), out var back)) dict[key] = back;
-            }
+            Swap(theme, dict, TrackKeys, track);
+            Swap(theme, dict, ActivityTrackKeys, activityTrack);
+            // Activity's bars: the picked color, or the very brush the normal usage color is now.
+            dict[ActivityBarKey] = activity is { } bars ? new SolidColorBrush(ToColor(Readable(bars, surface, GraphicContrast))) : dict[Keys[0]];
+        }
+    }
+
+    /// Points these keys at one picked color, or back at the brushes App.xaml gave them.
+    private static void Swap(string theme, ResourceDictionary dict, string[] keys, uint? picked)
+    {
+        foreach (var key in keys)
+        {
+            if (!Originals.ContainsKey((theme, key)) && dict.TryGetValue(key, out var original)) Originals[(theme, key)] = original;
+            if (picked is { } color) dict[key] = new SolidColorBrush(ToColor(color));
+            else if (Originals.TryGetValue((theme, key), out var back)) dict[key] = back;
         }
     }
 }

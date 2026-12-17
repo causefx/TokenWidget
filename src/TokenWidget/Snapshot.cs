@@ -74,7 +74,7 @@ public static class Snapshot
                     new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(normal).Invoke();
                     await Task.Delay(600);
                     await CaptureAsync(window, Path.Combine(dir, $"settings-colors-picker-{mode}.png"));
-                    SelfTest.Find<ColorsSettingsPage>(window.RootElement).FirstOrDefault()?.OpenPicker?.Hide();
+                    ColorFlyout.Open?.Hide();
                     await Task.Delay(300);
                 }
                 expander.IsExpanded = false;

@@ -80,7 +80,7 @@ public sealed partial class ColorsSettingsPage : Page
         var index = int.Parse(tag, System.Globalization.CultureInfo.InvariantCulture);
         var current = UsageColors.Current;
         uint[] colors = [Shade(current, Severity.Normal), Shade(current, Severity.Warning), Shade(current, Severity.Critical)];
-        ShowPicker(button, colors[index], picked =>
+        ColorFlyout.Show(button, colors[index], picked =>
         {
             colors[index] = picked;
             Prefs.Current.CustomColors = [.. colors.Select(UsageColors.Hex)];
@@ -93,7 +93,7 @@ public sealed partial class ColorsSettingsPage : Page
     /// The background of rings and bars: one color on every surface, whatever the preset.
     /// The picker starts from the color it shows on this page's cards.
     private void OnPickTrack(object sender, RoutedEventArgs e) =>
-        ShowPicker(TrackButton, UsageColors.TrackOn(ActualTheme == ElementTheme.Dark ? UsageColors.CardDark : UsageColors.CardLight), picked => SetTrack(UsageColors.Hex(picked)));
+        ColorFlyout.Show(TrackButton, UsageColors.TrackOn(ActualTheme == ElementTheme.Dark ? UsageColors.CardDark : UsageColors.CardLight), picked => SetTrack(UsageColors.Hex(picked)));
 
     private void OnResetTrack(object sender, RoutedEventArgs e)
     {
@@ -107,62 +107,6 @@ public sealed partial class ColorsSettingsPage : Page
         Prefs.Current.TrackColor = hex;
         TrackResetButton.Visibility = hex is null ? Visibility.Collapsed : Visibility.Visible;
         SaveAndApply();
-    }
-
-    /// The open picker, for the snapshot: the flyout and its "Pick from screen" button.
-    internal Flyout? OpenPicker { get; private set; }
-
-    /// Every color button's flyout: a color picker over "Pick from screen", which hides the flyout,
-    /// lets the person click any pixel on screen (Eyedropper), and opens the flyout again on that
-    /// color, or on the old one when they cancel. Closing the flyout applies a changed color.
-    private void ShowPicker(FrameworkElement anchor, uint start, Action<uint> apply)
-    {
-        var picker = new ColorPicker
-        {
-            Color = UsageColors.ToColor(start),
-            IsAlphaEnabled = false,
-            IsMoreButtonVisible = false,
-            IsColorSliderVisible = true,
-            IsHexInputVisible = true,
-        };
-        var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Space.Sm };
-        label.Children.Add(new FontIcon { Glyph = "\uEF3C", FontSize = 16 });
-        label.Children.Add(new TextBlock { Text = "Pick from screen" });
-        var drop = new Button { Name = "PickFromScreenButton", Content = label, HorizontalAlignment = HorizontalAlignment.Stretch };
-        drop.KeyboardAccelerators.Add(new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Key = Windows.System.VirtualKey.E, Modifiers = Windows.System.VirtualKeyModifiers.Control });
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(drop, "Pick a color from the screen");
-        ToolTipService.SetToolTip(drop, "Click anywhere on screen to take its color (Ctrl+E)");
-        var content = new StackPanel { Spacing = Space.Md };
-        content.Children.Add(picker);
-        content.Children.Add(drop);
-
-        var flyout = new Flyout { Content = content };
-        var dropping = false;
-        flyout.Closed += (_, _) =>
-        {
-            if (OpenPicker == flyout) OpenPicker = null;
-            if (dropping) return;
-            var c = picker.Color;
-            var picked = UsageColors.Rgb(c.R, c.G, c.B);
-            if (picked != start) apply(picked);
-        };
-        drop.Click += async (_, _) =>
-        {
-            dropping = true;
-            flyout.Hide();
-            // The flyout fades out: wait for it, and for the next composed frame, so it is not in the picture.
-            await Task.Delay(250);
-            Win32.DwmFlush();
-            var got = await Eyedropper.PickAsync();
-            dropping = false;
-            if (got is { } rgb) picker.Color = UsageColors.ToColor(rgb);
-            // The overlay had the foreground: take it back, or the flyout opens behind nothing.
-            Win32.ForceForeground(App.MainWindow.Handle());
-            OpenPicker = flyout;
-            flyout.ShowAt(anchor);
-        };
-        OpenPicker = flyout;
-        flyout.ShowAt(anchor);
     }
 
     /// The warning level stays below the critical one: moving one past the other pushes it along.

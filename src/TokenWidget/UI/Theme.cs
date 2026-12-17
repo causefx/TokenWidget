@@ -1,4 +1,3 @@
-using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Windows.UI;
 
@@ -7,6 +6,8 @@ namespace TokenWidget.UI;
 /// One accent choice. Base is null for "Windows default", which follows the accent
 /// the person picked in Windows Settings > Personalization > Colors.
 public sealed record AccentChoice(string Id, string Name, Color? Base);
+
+public sealed record AccentShades(Color Base, Color Light1, Color Light2, Color Light3, Color Dark1, Color Dark2, Color Dark3);
 
 /// The accent and the app theme. Views never hold a color: they use theme resources
 /// (AccentFillColorDefaultBrush, AccentTextFillColorPrimaryBrush, TextOnAccentFillColorPrimaryBrush),
@@ -31,28 +32,62 @@ public static class Theme
     public static readonly (string Id, string Name)[] Modes =
         [("system", "Use system setting"), ("light", "Light"), ("dark", "Dark")];
 
-    /// Overrides the seven SystemAccentColor shades WinUI derives every accent brush from.
-    /// Light mode fills with Dark1 and writes text with Dark2; dark mode fills with Light2
-    /// and writes with Light3. Call before the first window, or follow with Reapply.
+    /// "Custom": the color picked in Settings > Appearance (Prefs.AccentColor).
+    public const string CustomId = "custom";
+
+    /// The accent in use. APP_ACCENT=<id> or APP_ACCENT=#RRGGBB overrides it for snapshots.
+    public static string CurrentId => Environment.GetEnvironmentVariable("APP_ACCENT") ?? Prefs.Current.Accent;
+
+    /// The picked accent, or null before the person picked one.
+    public static Color? Custom => UsageColors.Parse(Prefs.Current.AccentColor) is { } rgb ? UsageColors.ToColor(rgb) : null;
+
+    /// The presets, then "Custom" once a color was picked.
+    public static AccentChoice[] Choices => Custom is { } c ? [.. All, new(CustomId, "Custom", c)] : All;
+
+    /// An accent's base color: a preset's, the picked one for "custom", a "#RRGGBB", or null for Windows'.
+    public static Color? BaseOf(string id) =>
+        id == CustomId ? Custom
+        : UsageColors.Parse(id) is { } rgb ? UsageColors.ToColor(rgb)
+        : All.FirstOrDefault(a => a.Id == id)?.Base;
+
+    /// The seven shades WinUI derives every accent brush from: Light1-3, Dark1-3 are mixes toward white
+    /// and black, pushed further where text would not read. Light mode fills with Dark1 under white text
+    /// and writes accent text in Dark2 on light surfaces; dark mode fills with Light2 under black text and
+    /// writes in Light3 on dark surfaces. Each of those four gets at least 4.5:1, so a picked yellow or
+    /// navy still reads; the presets already have it and come out as plain mixes.
+    public static AccentShades Shades(Color c)
+    {
+        var rgb = UsageColors.Rgb(c.R, c.G, c.B);
+        Color Shade(uint target, double t, uint surface) =>
+            UsageColors.ToColor(UsageColors.Readable(UsageColors.Mix(rgb, target, t), surface, UsageColors.TextContrast));
+        return new(c,
+            UsageColors.ToColor(UsageColors.Mix(rgb, 0xFFFFFF, 0.25)),
+            Shade(0xFFFFFF, 0.5, 0x000000),
+            Shade(0xFFFFFF, 0.7, WindowDark),
+            Shade(0x000000, 0.15, 0xFFFFFF),
+            Shade(0x000000, 0.35, WindowLight),
+            UsageColors.ToColor(UsageColors.Mix(rgb, 0x000000, 0.55)));
+    }
+
+    /// The window's surfaces under Mica, opaque approximations: where accent text sits.
+    public const uint WindowLight = 0xF3F3F3, WindowDark = 0x202020;
+
+    private static readonly string[] Keys = ["SystemAccentColor", "SystemAccentColorLight1", "SystemAccentColorLight2", "SystemAccentColorLight3",
+                                             "SystemAccentColorDark1", "SystemAccentColorDark2", "SystemAccentColorDark3"];
+
+    /// Overrides the seven SystemAccentColor shades (Shades). Call before the first window, or follow with Reapply.
     public static void ApplyAccent(string id)
     {
         var resources = Application.Current.Resources;
-        var choice = All.FirstOrDefault(a => a.Id == id);
-        string[] keys = ["SystemAccentColor", "SystemAccentColorLight1", "SystemAccentColorLight2", "SystemAccentColorLight3",
-                         "SystemAccentColorDark1", "SystemAccentColorDark2", "SystemAccentColorDark3"];
-        if (choice?.Base is not Color c)
+        if (BaseOf(id) is not Color c)
         {
             // Remove throws on a key that is not there, and an exception this early kills the app.
-            foreach (var key in keys) if (resources.ContainsKey(key)) resources.Remove(key);
+            foreach (var key in Keys) if (resources.ContainsKey(key)) resources.Remove(key);
             return;
         }
-        resources["SystemAccentColor"] = c;
-        resources["SystemAccentColorLight1"] = Mix(c, Colors.White, 0.25);
-        resources["SystemAccentColorLight2"] = Mix(c, Colors.White, 0.5);
-        resources["SystemAccentColorLight3"] = Mix(c, Colors.White, 0.7);
-        resources["SystemAccentColorDark1"] = Mix(c, Colors.Black, 0.15);
-        resources["SystemAccentColorDark2"] = Mix(c, Colors.Black, 0.35);
-        resources["SystemAccentColorDark3"] = Mix(c, Colors.Black, 0.55);
+        var shades = Shades(c);
+        Color[] values = [shades.Base, shades.Light1, shades.Light2, shades.Light3, shades.Dark1, shades.Dark2, shades.Dark3];
+        for (var i = 0; i < Keys.Length; i++) resources[Keys[i]] = values[i];
     }
 
     public static ElementTheme Element(string mode) => mode switch
@@ -72,9 +107,4 @@ public static class Theme
     }
 
     private static Color Hex(uint rgb) => Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
-
-    private static Color Mix(Color a, Color b, double t) => Color.FromArgb(255,
-        (byte)Math.Round(a.R + (b.R - a.R) * t),
-        (byte)Math.Round(a.G + (b.G - a.G) * t),
-        (byte)Math.Round(a.B + (b.B - a.B) * t));
 }

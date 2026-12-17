@@ -44,6 +44,8 @@ public sealed class Prefs
 {
     public string Theme { get; set; } = "system";
     public string Accent { get; set; } = UI.Theme.DefaultId;
+    /// The accent picked in Settings > Appearance as "#RRGGBB", used when Accent is "custom".
+    public string? AccentColor { get; set; }
     public string LastPage { get; set; } = "usage";
     /// How often to ask Anthropic for usage. 5 minutes, like TokenEater.
     public int RefreshMinutes { get; set; } = 5;
@@ -59,6 +61,10 @@ public sealed class Prefs
     public string[]? CustomColors { get; set; }
     /// The empty part of rings and bars as "#RRGGBB", or null for Windows' translucent gray. Kept across presets.
     public string? TrackColor { get; set; }
+    /// The Activity charts' bars and days as "#RRGGBB", or null for the normal usage color.
+    public string? ActivityColor { get; set; }
+    /// Behind the Activity charts' bars and their empty days as "#RRGGBB", or null for Windows' gray.
+    public string? ActivityTrackColor { get; set; }
     /// Where bars turn the warning color, then the critical one (percent).
     public int WarningPercent { get; set; } = 60;
     public int CriticalPercent { get; set; } = 85;

@@ -30,11 +30,20 @@
                         </toolkit:SettingsCard.HeaderIcon>
                         <ComboBox x:Name="ThemeBox" MinWidth="200" SelectionChanged="OnThemeChanged" />
                     </toolkit:SettingsCard>
-                    <toolkit:SettingsCard Description="Buttons, selection, and switches use this color." Header="Accent color">
+                    <toolkit:SettingsCard Description="Buttons, selection, and switches use this color. Pick your own with the swatch." Header="Accent color">
                         <toolkit:SettingsCard.HeaderIcon>
                             <FontIcon Glyph="&#xE790;" />
                         </toolkit:SettingsCard.HeaderIcon>
-                        <ComboBox x:Name="AccentBox" MinWidth="200" SelectionChanged="OnAccentChanged" />
+                        <StackPanel Orientation="Horizontal" Spacing="{StaticResource SpaceSm}">
+                            <ComboBox x:Name="AccentBox" MinWidth="200" AutomationProperties.Name="Accent color" SelectionChanged="OnAccentChanged" />
+                            <Button
+                                x:Name="AccentButton"
+                                AutomationProperties.Name="Pick your own accent color"
+                                Click="OnPickAccent"
+                                ToolTipService.ToolTip="Pick your own color">
+                                <Border Width="{StaticResource SpaceXxl}" Height="{StaticResource SpaceLg}" Background="{ThemeResource AccentFillColorDefaultBrush}" CornerRadius="{ThemeResource ControlCornerRadius}" />
+                            </Button>
+                        </StackPanel>
                     </toolkit:SettingsCard>
                 </StackPanel>
             </StackPanel>
