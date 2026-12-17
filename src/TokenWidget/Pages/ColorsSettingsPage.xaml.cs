@@ -156,6 +156,8 @@ public sealed partial class ColorsSettingsPage : Page
             var got = await Eyedropper.PickAsync();
             dropping = false;
             if (got is { } rgb) picker.Color = UsageColors.ToColor(rgb);
+            // The overlay had the foreground: take it back, or the flyout opens behind nothing.
+            Win32.ForceForeground(App.MainWindow.Handle());
             OpenPicker = flyout;
             flyout.ShowAt(anchor);
         };

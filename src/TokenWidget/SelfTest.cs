@@ -304,13 +304,39 @@ public static partial class SelfTest
         bool Near(uint a, uint b) => Math.Abs((int)(a >> 16) - (int)(b >> 16)) <= 2 && Math.Abs((int)((a >> 8) & 0xFF) - (int)((b >> 8) & 0xFF)) <= 2 && Math.Abs((int)(a & 0xFF) - (int)(b & 0xFF)) <= 2;
         Check("the screen color picker reads the color on screen", read is { } got && Near(got, want), $"read {(read is { } r ? UsageColors.Hex(r) : "nothing")} at {sx},{sy}, want {UsageColors.Hex(want)}");
 
+        // The real overlay, driven through its own window: Enter picks the pixel under the pointer (the
+        // swatch), Escape cancels, and each time the overlay is gone afterwards.
+        Win32.GetCursorPos(out var pointerWas);
+        Win32.SetCursorPos(sx, sy);
+        var picked = await DriveEyedropperAsync(0x0D);
+        Check("the screen color picker opens in front and Enter picks the color under the pointer",
+            picked.Front && picked.Closed && picked.Result is { } dropped && Near(dropped, want),
+            $"front {picked.Front}, closed {picked.Closed}, picked {(picked.Result is { } pr ? UsageColors.Hex(pr) : "nothing")}, want {UsageColors.Hex(want)}");
+        var cancelled = await DriveEyedropperAsync(0x1B);
+        Check("Escape cancels the screen color picker", cancelled.Front && cancelled.Closed && cancelled.Result is null);
+        Win32.SetCursorPos(pointerWas.X, pointerWas.Y);
+        Win32.ForceForeground(window.Handle());
+        await Task.Delay(300);
+
         // Every color button's flyout offers "Pick from screen", with a name and a shortcut.
         var colorsPage = Find<ColorsSettingsPage>(window.RootElement).First();
         new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(Find<Button>(window.RootElement).First(b => b.Name == "TrackButton")).Invoke();
-        await Task.Delay(400);
+        for (var i = 0; i < 40 && colorsPage.OpenPicker is null; i++) await Task.Delay(50);
+        await Task.Delay(300);
         var dropButton = (colorsPage.OpenPicker?.Content as StackPanel)?.Children.OfType<Button>().FirstOrDefault(b => b.Name == "PickFromScreenButton");
         Check("the color picker has 'Pick from screen' with a name and a shortcut",
             dropButton is not null && dropButton.KeyboardAccelerators.Count == 1 && !string.IsNullOrEmpty(Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(dropButton)));
+        // From the flyout: it hides, the overlay opens, Escape brings the flyout back with the window in front.
+        if (dropButton is not null) new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(dropButton).Invoke();
+        nint fromFlyout = 0;
+        for (var i = 0; i < 60 && fromFlyout == 0; i++) { await Task.Delay(50); fromFlyout = Win32.FindWindowW("TokenWidgetEyedropper", null); }
+        var hidWhilePicking = colorsPage.OpenPicker is null;
+        if (fromFlyout != 0) Win32.PostMessageW(fromFlyout, 0x0100, 0x1B, 0);
+        for (var i = 0; i < 60 && colorsPage.OpenPicker is null; i++) await Task.Delay(50);
+        await Task.Delay(300);
+        Check("'Pick from screen' hides the flyout and brings it back with the window in front",
+            fromFlyout != 0 && hidWhilePicking && colorsPage.OpenPicker is not null && Win32.GetForegroundWindow() == window.Handle(),
+            $"overlay {fromFlyout != 0}, hid {hidWhilePicking}, back {colorsPage.OpenPicker is not null}, front {Win32.GetForegroundWindow() == window.Handle()}");
         colorsPage.OpenPicker?.Hide();
         await Task.Delay(300);
         Check("closing the picker unchanged keeps Windows' background", Prefs.Current.TrackColor is null);
@@ -413,6 +439,25 @@ public static partial class SelfTest
         _count++;
         if (!ok) _failures++;
         AgentLog.Line(ok ? $"PASS {name}" : $"FAIL {name}{(detail.Length > 0 ? ": " + detail : "")}");
+    }
+
+    /// Starts the screen color picker, presses a key in its window, and waits for it to end. A picker
+    /// that does not end in 3 s is closed, so a failing run never leaves the screen covered.
+    private static async Task<(uint? Result, bool Front, bool Closed)> DriveEyedropperAsync(int key)
+    {
+        var pick = Eyedropper.PickAsync();
+        nint overlay = 0;
+        for (var i = 0; i < 40 && overlay == 0; i++)
+        {
+            await Task.Delay(50);
+            overlay = Win32.FindWindowW("TokenWidgetEyedropper", null);
+        }
+        await Task.Delay(150);
+        var front = overlay != 0 && Win32.GetForegroundWindow() == overlay;
+        if (overlay != 0) Win32.PostMessageW(overlay, 0x0100 /* WM_KEYDOWN */, key, 0);
+        var ended = await Task.WhenAny(pick, Task.Delay(3000)) == pick;
+        if (!ended && overlay != 0) Win32.PostMessageW(overlay, 0x0010 /* WM_CLOSE */, 0, 0);
+        return (ended ? pick.Result : null, front, ended && !Win32.IsWindow(overlay));
     }
 
     public static IEnumerable<T> Find<T>(DependencyObject parent) where T : DependencyObject

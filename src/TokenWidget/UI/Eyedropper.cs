@@ -162,7 +162,7 @@ internal static unsafe partial class Eyedropper
     /// pushed against the bottom-right corner, as RGBA. The snapshot writes it; the self-test reads it.
     internal static (byte[] Rgba, int Width, int Height, Frozen Sample, (int X, int Y, float Scale)[] Pointers) PreviewSheet()
     {
-        const int w = 900, h = 420;
+        const int w = 1100, h = 420;
         var sample = new Frozen(0, 0, w, h);
         for (var y = 0; y < h; y++)
         for (var x = 0; x < w; x++)
@@ -171,7 +171,7 @@ internal static unsafe partial class Eyedropper
             var rgb = x < 300 ? (stripe ? 0x3A2B1Cu : 0xE8D5B0u) : UsageColors.Mix(0x0F6CBDu, 0xC42B1Cu, (double)x / w) ^ (stripe ? 0x000000u : 0x101010u);
             sample.Set(x, y, rgb);
         }
-        (int X, int Y, float Scale)[] pointers = [(150, 120, 1f), (450, 60, 1.5f), (890, 410, 1f)];
+        (int X, int Y, float Scale)[] pointers = [(150, 120, 1f), (450, 60, 1.5f), (1090, 410, 1f)];
         using var target = new Frozen(0, 0, w, h);
         BitBlt(target.Dc, 0, 0, w, h, sample.Dc, 0, 0, SRCCOPY);
         var bounds = new Win32.RECT { Right = w, Bottom = h };
@@ -196,7 +196,7 @@ internal static unsafe partial class Eyedropper
         public nint Window;
         public int Px, Py;          // pointer, in the frozen image's pixels
         public Win32.RECT Shown;    // the panel's rect last painted
-        public bool Down, Done;
+        public bool Down, Done, Active;
         public uint? Result;
     }
 
@@ -287,20 +287,21 @@ internal static unsafe partial class Eyedropper
         s.Py = at.Y - s.Frozen.Y;
         var old = s.Shown;
         InvalidateRect(s.Window, &old, false);
-        var next = PanelAt(s.Px, s.Py, Scale(s), Bounds(s));
+        var (bounds, scale) = Display(s);
+        var next = PanelAt(s.Px, s.Py, scale, bounds);
         InvalidateRect(s.Window, &next, false);
     }
 
-    private static float Scale(Session s) => Math.Max(96u, Win32.GetDpiForWindow(s.Window)) / 96f;
-
-    /// The display the pointer is on, in the frozen image's pixels.
-    private static Win32.RECT Bounds(Session s)
+    /// The display the pointer is on, in the frozen image's pixels, and its scale: the overlay spans
+    /// every display, so the loupe takes the size of the one under the pointer, not the window's.
+    private static (Win32.RECT Bounds, float Scale) Display(Session s)
     {
         var monitor = MonitorFromPoint(new POINT { X = s.Px + s.Frozen.X, Y = s.Py + s.Frozen.Y }, 2 /* MONITOR_DEFAULTTONEAREST */);
         var info = new MONITORINFO { cbSize = (uint)sizeof(MONITORINFO) };
-        if (monitor == 0 || !GetMonitorInfoW(monitor, ref info)) return new Win32.RECT { Right = s.Frozen.Width, Bottom = s.Frozen.Height };
+        if (monitor == 0 || !GetMonitorInfoW(monitor, ref info)) return (new Win32.RECT { Right = s.Frozen.Width, Bottom = s.Frozen.Height }, 1f);
+        var scale = GetDpiForMonitor(monitor, 0 /* MDT_EFFECTIVE_DPI */, out var dpi, out _) == 0 && dpi >= 96 ? dpi / 96f : 1f;
         var r = info.rcMonitor;
-        return new Win32.RECT { Left = r.Left - s.Frozen.X, Top = r.Top - s.Frozen.Y, Right = r.Right - s.Frozen.X, Bottom = r.Bottom - s.Frozen.Y };
+        return (new Win32.RECT { Left = r.Left - s.Frozen.X, Top = r.Top - s.Frozen.Y, Right = r.Right - s.Frozen.X, Bottom = r.Bottom - s.Frozen.Y }, scale);
     }
 
     private static void Paint(Session s)
@@ -317,8 +318,7 @@ internal static unsafe partial class Eyedropper
             var old = Win32.SelectObject(buffer, bitmap);
             SetViewportOrgEx(buffer, -r.Left, -r.Top, 0);
             BitBlt(buffer, r.Left, r.Top, r.Width, r.Height, s.Frozen.Dc, r.Left, r.Top, SRCCOPY);
-            var scale = Scale(s);
-            var bounds = Bounds(s);
+            var (bounds, scale) = Display(s);
             DrawPanel(buffer, s.Frozen, s.Px, s.Py, scale, bounds, Hint);
             s.Shown = PanelAt(s.Px, s.Py, scale, bounds);
             BitBlt(hdc, r.Left, r.Top, r.Width, r.Height, buffer, r.Left, r.Top, SRCCOPY);
@@ -349,8 +349,9 @@ internal static unsafe partial class Eyedropper
                     case 0x0204: return 0;                                  // WM_RBUTTONDOWN: cancel on release instead
                     case 0x0205: Finish(s, null); return 0;                 // WM_RBUTTONUP
                     case 0x001F: Finish(s, null); return 0;                 // WM_CANCELMODE
-                    case 0x0006:                                            // WM_ACTIVATE: switching away cancels
-                        if ((wParam & 0xFFFF) == 0) Finish(s, null);
+                    case 0x0006:                                            // WM_ACTIVATE: switching away cancels, once it was in front
+                        if ((wParam & 0xFFFF) != 0) s.Active = true;
+                        else if (s.Active) Finish(s, null);
                         return 0;
                     case 0x02E0: return 0;                                  // WM_DPICHANGED: keep covering every display
                     case 0x0100:                                            // WM_KEYDOWN
@@ -480,6 +481,7 @@ internal static unsafe partial class Eyedropper
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool InvalidateRect(nint hwnd, Win32.RECT* rect, [MarshalAs(UnmanagedType.Bool)] bool erase);
     [LibraryImport("user32.dll")] private static partial nint BeginPaint(nint hwnd, PAINTSTRUCT* paint);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool EndPaint(nint hwnd, PAINTSTRUCT* paint);
+    [LibraryImport("shcore.dll")] private static partial int GetDpiForMonitor(nint monitor, int type, out uint dpiX, out uint dpiY);
     [LibraryImport("user32.dll")] private static partial nint MonitorFromPoint(POINT point, uint flags);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool GetMonitorInfoW(nint monitor, ref MONITORINFO info);
 }
