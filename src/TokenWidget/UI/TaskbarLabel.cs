@@ -40,6 +40,8 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
     /// One label of every group, or, taking turns, one per group. Places: where each group lies in it.
     private readonly List<(PixelCanvas Art, IReadOnlyList<GroupPlace> Places)> _arts = [];
     private bool _turning, _vertical;
+    /// Side by side's size when it fell back to turns for want of room: each tick checks whether it fits again.
+    private (int Width, int Height)? _sideBox;
     private int _boxWidth, _boxHeight;
     private TimeSpan _every;
     private readonly System.Diagnostics.Stopwatch _turnClock = new();
@@ -130,7 +132,8 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
                 return true;
             case WM_MOUSEMOVE when !_hover:
                 _hover = true;
-                _turnClock.Stop();
+                // A slide under way finishes first (ScheduleTurn stops the clock after it).
+                if (!_turning || TurnNow().Progress == 0) _turnClock.Stop();
                 var track = new TRACKMOUSEEVENT { cbSize = (uint)sizeof(TRACKMOUSEEVENT), dwFlags = TME_LEAVE, hwndTrack = hwnd };
                 TrackMouseEvent(ref track);
                 Place(hwnd, force: true);
@@ -200,6 +203,15 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
         var tasks = FindWindowExW(taskbar, 0, "ReBarWindow32", null);
         var hasApps = tasks != 0 && GetWindowRect(tasks, out apps) && apps.Width > 0 && apps.Height > 0;
         int x, y, w, h;
+        bool Overlaps(int width, int height)
+        {
+            var left = vertical ? bar.Left + (bar.Width - width) / 2 : area.Left - gap - width;
+            var top = vertical ? area.Top - gap - height : bar.Top + (bar.Height - height) / 2;
+            return hasApps && (vertical ? top < apps.Bottom && top + height > apps.Top : left < apps.Right && left + width > apps.Left);
+        }
+        // Side by side that took turns for want of room comes back once the room is there.
+        if (_turning && content.Accounts == LabelAccounts.Side && _sideBox is { } side && !Overlaps(side.Width, side.Height))
+            Draw(content, vertical, scale, thickness, turns: false);
         while (true)
         {
             (w, h) = (_boxWidth, _boxHeight);
@@ -207,11 +219,12 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
             y = vertical ? area.Top - gap - h : bar.Top + (bar.Height - h) / 2;
             // Never over the app buttons: accounts side by side take turns instead, and with no room
             // even for one the label stays hidden.
-            var overlaps = hasApps && (vertical ? y < apps.Bottom && y + h > apps.Top : x < apps.Right && x + w > apps.Left);
-            if (!overlaps) break;
+            if (!Overlaps(w, h)) break;
             if (!_turning && content.Accounts == LabelAccounts.Side && content.Groups.Count > 1)
             {
+                var sideBox = (w, h);
                 Draw(content, vertical, scale, thickness, turns: true);
+                _sideBox = sideBox;
                 continue;
             }
             Hide(hwnd);
@@ -233,6 +246,7 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
     private void Draw(Content content, bool vertical, float scale, float thickness, bool turns)
     {
         DisposeArts();
+        _sideBox = null;
         _vertical = vertical;
         _turning = turns && content.Groups.Count > 1;
         _every = content.Every > TimeSpan.Zero ? content.Every : TimeSpan.FromSeconds(LabelTurns.DefaultSeconds);
@@ -264,7 +278,14 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
     /// Wakes for the next change of the turns: the end of a hold, or the next frame of a slide.
     private void ScheduleTurn(nint hwnd)
     {
-        if (!_turning || !_shown || _hover) { KillTimer(hwnd, TurnTimer); return; }
+        if (!_turning || !_shown) { KillTimer(hwnd, TurnTimer); return; }
+        // On hover the turns hold, but only once a slide under way has finished.
+        if (_hover && TurnNow().Progress == 0)
+        {
+            _turnClock.Stop();
+            KillTimer(hwnd, TurnTimer);
+            return;
+        }
         var wait = LabelTurns.Wait(_turnClock.Elapsed, _every, _arts.Count, AnimationsOn(), TimeSpan.FromMilliseconds(16));
         SetTimer(hwnd, TurnTimer, (uint)Math.Clamp(wait.TotalMilliseconds, 10, 600_000), 0);
     }
