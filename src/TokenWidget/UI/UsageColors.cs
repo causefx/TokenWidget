@@ -23,7 +23,7 @@ public sealed record UsageColorSet(uint Normal, uint Warning, uint Critical)
 public sealed record UsageColorPreset(string Id, string Name, UsageColorSet? Dark, UsageColorSet? Light = null);
 
 /// The colors of rings, bars, tray icons, the taskbar label, and the widget's bars, and the levels
-/// where they change. XAML reads UsageNormalBrush, UsageWarningBrush, UsageCriticalBrush, UsageTrackBrush, UsageBarTrackBrush (App.xaml);
+/// where they change. XAML reads UsageNormalBrush, UsageWarningBrush, UsageCriticalBrush, and the Usage*TrackBrush keys (App.xaml);
 /// Apply swaps them for a preset. Code that draws pixels asks Resolve for a color on a surface.
 public static class UsageColors
 {
@@ -163,7 +163,7 @@ public static class UsageColors
         hex is { Length: 7 } && hex[0] == '#' && uint.TryParse(hex.AsSpan(1), System.Globalization.NumberStyles.HexNumber, null, out var v) ? v : null;
 
     private static readonly string[] Keys = ["UsageNormalBrush", "UsageWarningBrush", "UsageCriticalBrush"];
-    private static readonly string[] TrackKeys = ["UsageTrackBrush", "UsageBarTrackBrush"];
+    private static readonly string[] TrackKeys = ["UsageTrackBrush", "UsageBarTrackBrush", "UsageChartTrackBrush", "UsageCellTrackBrush"];
     private static readonly Dictionary<(string Theme, string Key), object> Originals = [];
 
     /// Points the app's usage brushes at the preset: Windows' theme brushes for "Windows", the

@@ -8,7 +8,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <UserControl.Resources>
         <Style x:Key="TrackStyle" TargetType="Rectangle">
-            <Setter Property="Fill" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+            <Setter Property="Fill" Value="{ThemeResource UsageChartTrackBrush}" />
             <Setter Property="RadiusX" Value="4" />
             <Setter Property="RadiusY" Value="4" />
         </Style>
@@ -19,7 +19,7 @@
         </Style>
         <!-- Day cells are a few epx wide: square corners keep them squares, not dots. -->
         <Style x:Key="EmptyCellStyle" TargetType="Rectangle">
-            <Setter Property="Fill" Value="{ThemeResource ControlFillColorSecondaryBrush}" />
+            <Setter Property="Fill" Value="{ThemeResource UsageCellTrackBrush}" />
             <Setter Property="Stroke" Value="{ThemeResource ControlStrokeColorDefaultBrush}" />
             <Setter Property="StrokeThickness" Value="1" />
         </Style>

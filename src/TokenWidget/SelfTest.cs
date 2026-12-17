@@ -197,16 +197,17 @@ public static partial class SelfTest
         // The background of rings and bars: one picked color for the window, the taskbar, the tray and
         // the widget, kept across presets, and Windows' gray back after a reset.
         var windowsTrack = lightTheme["UsageTrackBrush"];
-        var windowsBarTrack = lightTheme["UsageBarTrackBrush"];
+        string[] trackKeys = ["UsageTrackBrush", "UsageBarTrackBrush", "UsageChartTrackBrush", "UsageCellTrackBrush"];
+        var windowsTracks = trackKeys.Select(k => lightTheme[k]).ToArray();
         var grayTrack = TaskbarPalette.For(true, neon).Track;
         Prefs.Current.TrackColor = "#3A2B1C";
         Prefs.Current.UsageColors = "neon";
         UsageColors.Apply();
         var trackBrush = lightTheme["UsageTrackBrush"] as SolidColorBrush;
-        var barTrackBrush = lightTheme["UsageBarTrackBrush"] as SolidColorBrush;
+        var allTracks = trackKeys.All(k => (lightTheme[k] as SolidColorBrush)?.Color == UsageColors.ToColor(0x3A2B1C));
         var savedTrack = JsonSerializer.Deserialize(JsonSerializer.Serialize(Prefs.Current, AppJson.Default.Prefs), AppJson.Default.Prefs)?.TrackColor;
-        Check("a picked background reaches the window, the taskbar, the tray and the widget",
-            trackBrush?.Color == UsageColors.ToColor(0x3A2B1C) && barTrackBrush?.Color == UsageColors.ToColor(0x3A2B1C) && TaskbarPalette.For(true, neon).Track == 0xFF3A2B1Cu
+        Check("a picked background reaches the window, the activity charts, the taskbar, the tray and the widget",
+            trackBrush?.Color == UsageColors.ToColor(0x3A2B1C) && allTracks && TaskbarPalette.For(true, neon).Track == 0xFF3A2B1Cu
             && TaskbarPalette.For(false, UsageColors.Presets[0]).Track == 0xFF3A2B1Cu && WidgetCards.TrackColor() == new BarImage.Rgba(0x3A, 0x2B, 0x1C, 255)
             && savedTrack == "#3A2B1C" && grayTrack == 0x40FFFFFFu,
             $"brush {trackBrush?.Color}, taskbar {TaskbarPalette.For(true, neon).Track:X8}, saved {savedTrack}");
@@ -214,7 +215,7 @@ public static partial class SelfTest
         Prefs.Current.UsageColors = UsageColors.WindowsId;
         UsageColors.Apply();
         Check("resetting the background brings back Windows' gray",
-            ReferenceEquals(lightTheme["UsageTrackBrush"], windowsTrack) && ReferenceEquals(lightTheme["UsageBarTrackBrush"], windowsBarTrack) && TaskbarPalette.For(true, neon).Track == grayTrack && WidgetCards.TrackColor() == BarImage.Track);
+            ReferenceEquals(lightTheme["UsageTrackBrush"], windowsTrack) && trackKeys.Select(k => lightTheme[k]).SequenceEqual(windowsTracks) && TaskbarPalette.For(true, neon).Track == grayTrack && WidgetCards.TrackColor() == BarImage.Track);
 
         // Every page opens, and every command in a command bar has a label and a shortcut.
         foreach (var page in Enum.GetValues<SidebarPage>())

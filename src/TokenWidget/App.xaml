@@ -11,7 +11,8 @@
             </ResourceDictionary.MergedDictionaries>
             <!-- The usage colors (UI/UsageColors.cs). These are the "Windows" preset: the accent, then
                  Windows' caution and critical colors. UsageColors.Apply swaps in another preset.
-                 UsageTrackBrush (rings) and UsageBarTrackBrush (ProgressBar's own line) are the empty part,
+                 UsageTrackBrush (rings), UsageBarTrackBrush (ProgressBar's own line), UsageChartTrackBrush
+                 (behind Activity's bars) and UsageCellTrackBrush (Activity's empty days) are the empty part,
                  until Settings picks one color for both. -->
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
@@ -20,6 +21,8 @@
                     <SolidColorBrush x:Key="UsageCriticalBrush" Color="{ThemeResource SystemFillColorCritical}" />
                     <SolidColorBrush x:Key="UsageTrackBrush" Color="{ThemeResource ControlStrongFillColorDisabled}" />
                     <SolidColorBrush x:Key="UsageBarTrackBrush" Color="{ThemeResource ControlStrongStrokeColorDefault}" />
+                    <SolidColorBrush x:Key="UsageChartTrackBrush" Color="{ThemeResource SubtleFillColorSecondary}" />
+                    <SolidColorBrush x:Key="UsageCellTrackBrush" Color="{ThemeResource ControlFillColorSecondary}" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="UsageNormalBrush" Color="{ThemeResource SystemAccentColorLight2}" />
@@ -27,6 +30,8 @@
                     <SolidColorBrush x:Key="UsageCriticalBrush" Color="{ThemeResource SystemFillColorCritical}" />
                     <SolidColorBrush x:Key="UsageTrackBrush" Color="{ThemeResource ControlStrongFillColorDisabled}" />
                     <SolidColorBrush x:Key="UsageBarTrackBrush" Color="{ThemeResource ControlStrongStrokeColorDefault}" />
+                    <SolidColorBrush x:Key="UsageChartTrackBrush" Color="{ThemeResource SubtleFillColorSecondary}" />
+                    <SolidColorBrush x:Key="UsageCellTrackBrush" Color="{ThemeResource ControlFillColorSecondary}" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
                     <SolidColorBrush x:Key="UsageNormalBrush" Color="{ThemeResource SystemColorHighlightColor}" />
@@ -34,6 +39,8 @@
                     <SolidColorBrush x:Key="UsageCriticalBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                     <SolidColorBrush x:Key="UsageTrackBrush" Color="{ThemeResource SystemColorGrayTextColor}" />
                     <SolidColorBrush x:Key="UsageBarTrackBrush" Color="{ThemeResource SystemColorGrayTextColor}" />
+                    <SolidColorBrush x:Key="UsageChartTrackBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="UsageCellTrackBrush" Color="{ThemeResource SystemColorWindowColor}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>
