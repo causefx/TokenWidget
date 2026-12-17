@@ -89,6 +89,13 @@
                         </AppBarButton>
                     </CommandBar>
                 </Grid>
+                <!-- With several accounts: whose activity shows, or every account's. -->
+                <controls:AccountBar
+                    x:Name="AccountBar"
+                    Margin="0,0,0,8"
+                    OffersAll="True"
+                    ui:GridProbe.Area="page"
+                    ui:GridProbe.Name="accounts" />
                 <TextBlock
                     x:Name="StatusText"
                     Margin="0,0,0,24"
@@ -108,7 +115,11 @@
                         FontSize="{StaticResource EmptyStateGlyphSize}"
                         Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                         Glyph="&#xE9D2;" />
-                    <TextBlock HorizontalAlignment="Center" Style="{StaticResource SubtitleTextBlockStyle}" Text="No Claude Code activity yet" />
+                    <TextBlock
+                        x:Name="EmptyTitle"
+                        HorizontalAlignment="Center"
+                        Style="{StaticResource SubtitleTextBlockStyle}"
+                        Text="No Claude Code activity yet" />
                     <TextBlock
                         MaxWidth="{StaticResource EmptyTextMaxWidth}"
                         HorizontalAlignment="Center"

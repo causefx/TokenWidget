@@ -45,4 +45,6 @@ function Remove-Store([string]$Path) {
     Remove-Item "$Path", "$Path-wal", "$Path-shm", "$Path.settings.json" -Force -ErrorAction SilentlyContinue
     # The sample Claude Code session logs APP_SEED writes next to the store (Activity page).
     Remove-Item "$Path.projects" -Recurse -Force -ErrorAction SilentlyContinue
+    # A seeded second account's folder (APP_SEED=accounts) and the self-test's added one.
+    Remove-Item "$Path.work", "$Path.accounts" -Recurse -Force -ErrorAction SilentlyContinue
 }

@@ -79,6 +79,14 @@ public sealed class UsageStore : IDisposable
         ALTER TABLE samples ADD COLUMN account TEXT NOT NULL DEFAULT '';
         CREATE INDEX samples_account ON samples(account, fetched_at);
         """,
+        // Activity per account: each answer from the session logs says whose logs it came from, and each
+        // log which account read it (NULL: read before this step, by the default account; TranscriptScanner
+        // reads a log again from the start when another account claims it, which re-tags its answers).
+        """
+        ALTER TABLE token_events ADD COLUMN account TEXT NOT NULL DEFAULT '';
+        CREATE INDEX token_events_account ON token_events(account, at);
+        ALTER TABLE transcript_files ADD COLUMN account TEXT;
+        """,
     ];
 
     private void Migrate()
@@ -141,8 +149,8 @@ public sealed class UsageStore : IDisposable
     /// deletes its logs after 30 days by default (cleanupPeriodDays), so this is the only copy of older ones.
     public static readonly TimeSpan ActivityRetention = TimeSpan.FromDays(372);
 
-    /// Saves answers; one already saved (same key) is replaced, since a log repeats each answer.
-    public void AddTokenEvents(IReadOnlyCollection<Activity.TokenEvent> events)
+    /// Saves an account's answers; one already saved (same key) is replaced, since a log repeats each answer.
+    public void AddTokenEvents(IReadOnlyCollection<Activity.TokenEvent> events, string account = "")
     {
         if (events.Count == 0) return;
         lock (_lock)
@@ -151,9 +159,10 @@ public sealed class UsageStore : IDisposable
             using var cmd = _db.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = """
-                INSERT OR REPLACE INTO token_events (key, at, session, project, model, input, output, cache_read, write_5m, write_1h, web_searches)
-                VALUES ($key, $at, $session, $project, $model, $input, $output, $read, $w5, $w1, $web);
+                INSERT OR REPLACE INTO token_events (key, at, session, project, model, input, output, cache_read, write_5m, write_1h, web_searches, account)
+                VALUES ($key, $at, $session, $project, $model, $input, $output, $read, $w5, $w1, $web, $account);
                 """;
+            cmd.Parameters.AddWithValue("$account", account);
             var p = new[] { "$key", "$at", "$session", "$project", "$model", "$input", "$output", "$read", "$w5", "$w1", "$web" }
                 .Select(n => cmd.Parameters.AddWithValue(n, DBNull.Value)).ToArray();
             foreach (var e in events)
@@ -172,15 +181,21 @@ public sealed class UsageStore : IDisposable
         }
     }
 
-    /// Answers since a date, oldest first.
-    public List<Activity.TokenEvent> TokenEventsSince(DateTimeOffset from)
+    /// Answers since a date, oldest first: of the accounts given (ClaudeAccount.Id), or of every account when null.
+    public List<Activity.TokenEvent> TokenEventsSince(DateTimeOffset from, IReadOnlyCollection<string>? accounts = null)
     {
         lock (_lock)
         {
             using var cmd = _db.CreateCommand();
-            cmd.CommandText = """
+            var only = "";
+            if (accounts is not null)
+            {
+                var names = accounts.Select((a, i) => { cmd.Parameters.AddWithValue($"$a{i}", a); return $"$a{i}"; }).ToList();
+                only = names.Count == 0 ? " AND 0" : $" AND account IN ({string.Join(", ", names)})";
+            }
+            cmd.CommandText = $"""
                 SELECT key, at, session, project, model, input, output, cache_read, write_5m, write_1h, web_searches
-                FROM token_events WHERE at >= $from ORDER BY at;
+                FROM token_events WHERE at >= $from{only} ORDER BY at;
                 """;
             cmd.Parameters.AddWithValue("$from", from.ToUnixTimeMilliseconds());
             using var r = cmd.ExecuteReader();
@@ -203,26 +218,28 @@ public sealed class UsageStore : IDisposable
         }
     }
 
-    /// How far each session log has been read: path -> (bytes read, length and modified time then).
-    public Dictionary<string, (long Offset, long Length, long Modified)> TranscriptFiles()
+    /// How far each session log has been read: path -> (bytes read, length and modified time then, and the
+    /// account that read it: "" for one read before accounts, which only the default account did).
+    public Dictionary<string, (long Offset, long Length, long Modified, string Account)> TranscriptFiles()
     {
         lock (_lock)
         {
             using var cmd = _db.CreateCommand();
-            cmd.CommandText = "SELECT path, offset, length, modified FROM transcript_files;";
+            cmd.CommandText = "SELECT path, offset, length, modified, account FROM transcript_files;";
             using var r = cmd.ExecuteReader();
-            var map = new Dictionary<string, (long, long, long)>(StringComparer.OrdinalIgnoreCase);
-            while (r.Read()) map[r.GetString(0)] = (r.GetInt64(1), r.GetInt64(2), r.GetInt64(3));
+            var map = new Dictionary<string, (long, long, long, string)>(StringComparer.OrdinalIgnoreCase);
+            while (r.Read()) map[r.GetString(0)] = (r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.IsDBNull(4) ? "" : r.GetString(4));
             return map;
         }
     }
 
-    public void SetTranscriptFile(string path, long offset, long length, long modified)
+    public void SetTranscriptFile(string path, long offset, long length, long modified, string account = "")
     {
         lock (_lock)
         {
             using var cmd = _db.CreateCommand();
-            cmd.CommandText = "INSERT OR REPLACE INTO transcript_files (path, offset, length, modified) VALUES ($p, $o, $l, $m);";
+            cmd.CommandText = "INSERT OR REPLACE INTO transcript_files (path, offset, length, modified, account) VALUES ($p, $o, $l, $m, $account);";
+            cmd.Parameters.AddWithValue("$account", account);
             cmd.Parameters.AddWithValue("$p", path);
             cmd.Parameters.AddWithValue("$o", offset);
             cmd.Parameters.AddWithValue("$l", length);

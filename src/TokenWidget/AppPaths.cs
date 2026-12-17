@@ -94,6 +94,8 @@ public sealed class Prefs
     public List<AccountPrefs>? Accounts { get; set; }
     /// The account the window, the tray, the taskbar and the widget show ("" is the default one).
     public string SelectedAccount { get; set; } = "";
+    /// The Activity page shows every account's answers, not the account picked ("All accounts").
+    public bool ActivityAllAccounts { get; set; }
     /// Folders removed in Settings > Accounts: never added back at launch.
     public List<string>? RemovedAccountFolders { get; set; }
 

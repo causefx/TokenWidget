@@ -8,9 +8,9 @@ public static class TranscriptScanner
     /// Claude Code's logs: the "projects" folder in its config folder (%USERPROFILE%\.claude, or CLAUDE_CONFIG_DIR).
     public static string ProjectsFolder(string configFolder) => Path.Combine(configFolder, "projects");
 
-    /// Reads what is new in every log under the folder. Returns how many answer lines it read
-    /// (an answer written twice counts twice here, once in the store).
-    public static int Scan(string folder, UsageStore store, CancellationToken cancel = default)
+    /// Reads what is new in every log under the folder, for the account whose folder it is (ClaudeAccount.Id).
+    /// Returns how many answer lines it read (an answer written twice counts twice here, once in the store).
+    public static int Scan(string folder, UsageStore store, CancellationToken cancel = default, string account = "")
     {
         if (!Directory.Exists(folder)) return 0;
         var known = store.TranscriptFiles();
@@ -26,15 +26,18 @@ public static class TranscriptScanner
             var offset = 0L;
             if (known.TryGetValue(path, out var was))
             {
-                if (was.Length == length && was.Modified == modified) continue;
+                // A log another account read (or one read before accounts) is read again from the start:
+                // its answers keep their keys, and take this account.
+                if (was.Account != account) offset = 0;
+                else if (was.Length == length && was.Modified == modified) continue;
                 // A log that shrank was rewritten: read it again from the start. Saved answers keep their keys.
-                offset = length < was.Offset ? 0 : was.Offset;
+                else offset = length < was.Offset ? 0 : was.Offset;
             }
             try
             {
                 var (events, end) = ReadFrom(path, offset);
-                store.AddTokenEvents(events);
-                store.SetTranscriptFile(path, end, length, modified);
+                store.AddTokenEvents(events, account);
+                store.SetTranscriptFile(path, end, length, modified, account);
                 saved += events.Count;
             }
             catch (IOException) { }

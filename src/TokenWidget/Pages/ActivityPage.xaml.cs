@@ -21,6 +21,8 @@ public sealed partial class ActivityPage : Page
         InitializeComponent();
         Model.PropertyChanged += OnModelChanged;
         Loaded += (_, _) => Render();
+        // "All accounts" picked or left: the answers of every account, or of the one picked.
+        AccountBar.AllChanged += () => _ = App.Activity.RebuildAsync();
         // Four tiles across, two by two below 760 epx (each tile keeps 180 for its words); the two charts side by side from 720.
         TilesGrid.SizeChanged += (_, e) => Arrange(TilesGrid, e.NewSize.Width >= 760 ? 4 : 2);
         ChartsGrid.SizeChanged += (_, e) => Arrange(ChartsGrid, e.NewSize.Width >= 720 ? 2 : 1);
@@ -32,7 +34,7 @@ public sealed partial class ActivityPage : Page
 
     private void OnModelChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(AppModel.Activity) or nameof(AppModel.State) or nameof(AppModel.Now) or nameof(AppModel.IsScanningActivity)) Render();
+        if (e.PropertyName is nameof(AppModel.Activity) or nameof(AppModel.State) or nameof(AppModel.Now) or nameof(AppModel.IsScanningActivity) or nameof(AppModel.Selected)) Render();
     }
 
     private void Render()
@@ -41,6 +43,8 @@ public sealed partial class ActivityPage : Page
         var now = Model.Now;
         RescanButton.IsEnabled = !Model.IsScanningActivity;
         StatusText.Text = Status(report);
+        var whose = Model.HasSeveralAccounts && !ActivityService.ShowsAll(Model) ? $" for {Model.Selected.Name}" : "";
+        EmptyTitle.Text = $"No Claude Code activity{whose} yet";
         var hasData = report is { Answers: > 0 };
         Dashboard.Visibility = hasData ? Visibility.Visible : Visibility.Collapsed;
         EmptyState.Visibility = report is not null && !hasData ? Visibility.Visible : Visibility.Collapsed;
@@ -70,13 +74,17 @@ public sealed partial class ActivityPage : Page
     {
         if (report is null || (Model.IsScanningActivity && report.Answers == 0)) return "Reading Claude Code's session logs…";
         if (report.Answers == 0) return "Checked Claude Code's session logs on this PC.";
-        return "Claude Code on this PC. Costs are what the API would charge, pay as you go.";
+        var whose = !Model.HasSeveralAccounts ? "Claude Code on this PC"
+            : ActivityService.ShowsAll(Model) ? "Claude Code on this PC, every account"
+            : $"Claude Code on this PC, {Model.Selected.Name}";
+        return $"{whose}. Costs are what the API would charge, pay as you go.";
     }
 
     /// The plan's limits in short. Claude Ultra has no 5-hour limit: the week takes the whole card.
+    /// With every account's activity shown there is no one plan to show: the card hides.
     private void ShowLimits(DateTimeOffset now)
     {
-        var summary = Model.Summary;
+        var summary = ActivityService.ShowsAll(Model) ? null : Model.Summary;
         var session = summary?.Session;
         var week = summary?.Weekly;
         LimitsCard.Visibility = session is null && week is null ? Visibility.Collapsed : Visibility.Visible;
@@ -104,7 +112,8 @@ public sealed partial class ActivityPage : Page
     private void ShowToday(ActivityReport r)
     {
         CostText.Text = ActivityReport.Money(r.TodayCost);
-        CostNote.Text = AppModel.PlanName(Model.State.Plan) is { } plan ? $"At API prices. Included in your {plan}." : "At API prices, pay as you go";
+        CostNote.Text = ActivityService.ShowsAll(Model) ? "At API prices, every account"
+            : AppModel.PlanName(Model.State.Plan) is { } plan ? $"At API prices. Included in your {plan}." : "At API prices, pay as you go";
         SavedText.Text = ActivityReport.Money(r.TodaySaved);
         SavedNote.Text = r.TodayCacheHitRate is { } hit
             ? $"{hit.ToString("0%", CultureInfo.CurrentCulture)} of prompt tokens read from the cache"
@@ -331,10 +340,10 @@ public sealed partial class ActivityPage : Page
 
     private void OnOpenLogs(object sender, RoutedEventArgs e)
     {
-        // The selected account's logs, or the first folder that exists.
+        // The shown account's logs, or the first folder that exists.
         var folders = ActivityService.Folders;
-        var own = AppPaths.IsOverridden ? null : App.Model.Selected.Account.ProjectsFolder;
-        if ((own is not null && Directory.Exists(own) ? own : folders.FirstOrDefault(Directory.Exists)) is { } folder)
+        var own = ActivityService.ShowsAll(Model) ? null : folders.FirstOrDefault(f => f.Account == Model.Selected.Account.Id).Folder;
+        if ((own is not null && Directory.Exists(own) ? own : folders.Select(f => f.Folder).FirstOrDefault(Directory.Exists)) is { } folder)
             Process.Start(new ProcessStartInfo("explorer.exe", folder) { UseShellExecute = true });
     }
 }

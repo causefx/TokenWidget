@@ -26,7 +26,10 @@ public static class SeedData
         var now = DateTimeOffset.UtcNow;
         store.Add(new UsageSample(now.AddMinutes(-2), Json(scenario, now)));
         if (scenario == "accounts") store.Add(new UsageSample(now.AddMinutes(-4), Json("max-models", now)), WorkAccountId);
-        WriteSessionLogs(ActivityService.SeedProjectsFolder, now);
+        SeededAnswers = WriteSessionLogs(ActivityService.SeedProjectsFolder, now);
+        // Work's own logs, fewer and in other projects, in its own folder's projects.
+        if (scenario == "accounts")
+            WriteSessionLogs(Path.Combine(AppPaths.Store + ".work", "projects"), now, idPrefix: "work-", days: 60, seed: 11, projectNames: ["client-portal", "billing", "data-pipeline"], runningNow: false);
     }
 
     public const string WorkAccountId = "work";
@@ -49,12 +52,14 @@ public static class SeedData
     /// How many answers the last WriteSessionLogs wrote (each one on two lines): the self-test's expected count.
     public static int SeededAnswers { get; private set; }
 
-    public static void WriteSessionLogs(string folder, DateTimeOffset now)
+    /// Returns how many answers it wrote. idPrefix keeps a second account's message ids apart from the first's.
+    public static int WriteSessionLogs(string folder, DateTimeOffset now, string idPrefix = "", int days = 200, int seed = 7,
+        string[]? projectNames = null, bool runningNow = true)
     {
         if (Directory.Exists(folder)) Directory.Delete(folder, true);
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        string[] projects = [Path.Combine(home, "projects", "api-server"), Path.Combine(home, "projects", "web-app"), Path.Combine(home, "projects", "infra")];
-        var random = new Random(7);
+        string[] projects = [.. (projectNames ?? ["api-server", "web-app", "infra"]).Select(p => Path.Combine(home, "projects", p))];
+        var random = new Random(seed);
         var logs = new Dictionary<string, System.Text.StringBuilder>();
         var n = 0;
 
@@ -68,14 +73,14 @@ public static class SeedData
             n++;
             log.Append("{\"type\":\"user\",\"cwd\":\"" + cwd + "\",\"sessionId\":\"" + session + "\",\"timestamp\":\"" + stamp
                 + "\",\"message\":{\"role\":\"user\",\"content\":\"sample prompt\"}}").Append('\n');
-            var line = $$$"""{"parentUuid":"p{{{n}}}","cwd":"{{{cwd}}}","sessionId":"{{{session}}}","type":"assistant","timestamp":"{{{stamp}}}","requestId":"req_{{{n}}}","message":{"model":"{{{model}}}","id":"msg_{{{n}}}","type":"message","role":"assistant","content":[{"type":"text","text":"sample answer"}],"usage":{"input_tokens":{{{3 + n % 40}}},"cache_creation_input_tokens":{{{write}}},"cache_read_input_tokens":{{{read}}},"output_tokens":{{{output}}},"server_tool_use":{"web_search_requests":0},"cache_creation":{"ephemeral_1h_input_tokens":{{{write}}},"ephemeral_5m_input_tokens":0""" + "}}}}";
+            var line = $$$"""{"parentUuid":"p{{{idPrefix}}}{{{n}}}","cwd":"{{{cwd}}}","sessionId":"{{{session}}}","type":"assistant","timestamp":"{{{stamp}}}","requestId":"req_{{{idPrefix}}}{{{n}}}","message":{"model":"{{{model}}}","id":"msg_{{{idPrefix}}}{{{n}}}","type":"message","role":"assistant","content":[{"type":"text","text":"sample answer"}],"usage":{"input_tokens":{{{3 + n % 40}}},"cache_creation_input_tokens":{{{write}}},"cache_read_input_tokens":{{{read}}},"output_tokens":{{{output}}},"server_tool_use":{"web_search_requests":0},"cache_creation":{"ephemeral_1h_input_tokens":{{{write}}},"ephemeral_5m_input_tokens":0""" + "}}}}";
             // Claude Code writes an answer once per content block: the same usage twice.
             log.Append(line).Append('\n').Append(line).Append('\n');
         }
 
         // Earlier days: a working rhythm, lighter at weekends, starting 200 days ago.
         var today = DateOnly.FromDateTime(now.ToLocalTime().Date);
-        for (var back = 200; back >= 1; back--)
+        for (var back = days; back >= 1; back--)
         {
             var day = today.AddDays(-back);
             var weekend = day.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
@@ -83,9 +88,9 @@ public static class SeedData
             var start = new DateTimeOffset(day.ToDateTime(new TimeOnly(9, 0)), now.ToLocalTime().Offset);
             for (var i = 0; i < answers; i++)
             {
-                var project = random.Next(0, 3);
+                var project = random.Next(0, projects.Length);
                 var sonnet = random.Next(0, 5) == 0;
-                Answer($"day-{back}-{project}", project, start.AddMinutes(random.Next(0, 600)),
+                Answer($"{idPrefix}day-{back}-{project}", project, start.AddMinutes(random.Next(0, 600)),
                     sonnet ? "claude-sonnet-5-5" : "claude-opus-5-5", random.Next(2_000, 30_000), random.Next(200_000, 1_400_000), random.Next(5_000, 60_000));
             }
         }
@@ -99,17 +104,22 @@ public static class SeedData
                 Answer(session, project, at, model, 4_000 + 900 * (i % 7), 400_000 + 40_000 * (i % 9), 9_000 + 2_000 * (i % 5));
             }
         }
-        Run("today-web", 1, TimeSpan.FromMinutes(134), TimeSpan.FromMinutes(3), 14, "claude-opus-5-5");
-        Run("today-api", 0, TimeSpan.FromMinutes(47), TimeSpan.FromMinutes(1), 9, "claude-opus-5-5");
-        Run("today-api-sonnet", 0, TimeSpan.FromMinutes(200), TimeSpan.FromMinutes(160), 6, "claude-sonnet-5-5");
-        Run("today-infra", 2, TimeSpan.FromMinutes(280), TimeSpan.FromMinutes(250), 4, "claude-opus-5-5");
+        if (runningNow)
+        {
+            Run("today-web", 1, TimeSpan.FromMinutes(134), TimeSpan.FromMinutes(3), 14, "claude-opus-5-5");
+            Run("today-api", 0, TimeSpan.FromMinutes(47), TimeSpan.FromMinutes(1), 9, "claude-opus-5-5");
+            Run("today-api-sonnet", 0, TimeSpan.FromMinutes(200), TimeSpan.FromMinutes(160), 6, "claude-sonnet-5-5");
+            Run("today-infra", 2, TimeSpan.FromMinutes(280), TimeSpan.FromMinutes(250), 4, "claude-opus-5-5");
+        }
+        // Otherwise one session earlier today, over now.
+        else Run($"{idPrefix}today", 0, TimeSpan.FromMinutes(300), TimeSpan.FromMinutes(240), 7, "claude-sonnet-5-5");
 
-        SeededAnswers = n;
         foreach (var (path, log) in logs)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path, log.ToString());
         }
+        return n;
     }
 
     public static string Json(string scenario, DateTimeOffset now)

@@ -34,7 +34,9 @@ public sealed class ClaudeWatch(AppModel model, DispatcherQueue ui)
         {
             // The most pressing state across accounts wins, as it does across sessions.
             var now = DateTimeOffset.Now;
-            foreach (var folder in ActivityService.Folders)
+            // Every account's logs: Clawd shows Claude Code at work, whichever account it runs on.
+            // AppModel.Accounts is replaced whole, so reading it here is safe.
+            foreach (var (folder, _) in ActivityService.Folders)
             {
                 if (!_watches.TryGetValue(folder, out var watch)) _watches[folder] = watch = new SessionWatch(folder, AppPaths.Asking);
                 var found = watch.Check(now);

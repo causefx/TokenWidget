@@ -23,20 +23,45 @@ public sealed class ActivityService
         _model = model;
         _store = store;
         _ui = ui;
+        // Another account picked: its activity at once, from the store, without reading the logs again.
+        model.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(AppModel.Selected)) _ = RebuildAsync();
+        };
     }
 
-    /// APP_CLAUDE_PROJECTS, or the test store's seeded folder, or Claude Code's own projects folder of
-    /// every account: Activity is all of Claude Code on this PC, whichever account it signed in with.
-    public static IReadOnlyList<string> Folders
+    /// Every account's projects folder with its account (ClaudeAccount.Id), so each answer is kept as
+    /// that account's. APP_CLAUDE_PROJECTS is the default account's; a test run reads its seeded folder
+    /// for the default account and only folders in %TEMP% for the others, never the real logs.
+    public static IReadOnlyList<(string Folder, string Account)> Folders
     {
         get
         {
+            var accounts = App.Model.Accounts.Where(a => !a.Account.IsDefault).Select(a => (a.Account.ProjectsFolder, a.Account.Id));
             var custom = Environment.GetEnvironmentVariable("APP_CLAUDE_PROJECTS");
-            if (!string.IsNullOrWhiteSpace(custom)) return [custom];
-            if (AppPaths.IsOverridden) return AppPaths.IsTestStore ? [SeedProjectsFolder] : [];
-            return [.. App.Model.Accounts.Select(a => a.Account.ProjectsFolder)];
+            if (!string.IsNullOrWhiteSpace(custom)) return [(custom, ClaudeAccount.DefaultId)];
+            if (AppPaths.IsOverridden)
+            {
+                if (!AppPaths.IsTestStore) return [];
+                var temp = Path.GetFullPath(Path.GetTempPath());
+                return [(SeedProjectsFolder, ClaudeAccount.DefaultId), .. accounts.Where(a => Path.GetFullPath(a.ProjectsFolder).StartsWith(temp, StringComparison.OrdinalIgnoreCase))];
+            }
+            return [(App.Model.Accounts[0].Account.ProjectsFolder, ClaudeAccount.DefaultId), .. accounts];
         }
     }
+
+    /// Whose answers Activity shows: the account picked (AppModel.Selected), or every account when
+    /// "All accounts" is picked on the Activity page. With one account, that one.
+    public static IReadOnlyList<string> ShownAccounts(AppModel model) =>
+        model.HasSeveralAccounts && Prefs.Current.ActivityAllAccounts
+            ? [.. model.Accounts.Select(a => a.Account.Id)]
+            : [model.Selected.Account.Id];
+
+    /// Activity shows every account ("All accounts" on a page with several).
+    public static bool ShowsAll(AppModel model) => model.HasSeveralAccounts && Prefs.Current.ActivityAllAccounts;
+
+    /// Builds the report again from the store, for the accounts shown now. No log is read.
+    public Task RebuildAsync() => ScanAsync(scan: false);
 
     /// Where APP_SEED writes sample session logs for a test store.
     public static string SeedProjectsFolder => AppPaths.Store + ".projects";
@@ -55,26 +80,28 @@ public sealed class ActivityService
     }
 
     /// Reads new log lines and rebuilds the report. A scan already running is awaited, not doubled.
-    public async Task ScanAsync()
+    public async Task ScanAsync(bool scan = true)
     {
         await _gate.WaitAsync();
         try
         {
-            _ui.TryEnqueue(() => _model.IsScanningActivity = true);
+            // Read on the UI thread, where the accounts and the pick change.
+            var (folders, shown) = await OnUi(() => (scan ? Folders : [], ShownAccounts(_model)));
+            if (scan) _ui.TryEnqueue(() => _model.IsScanningActivity = true);
             var report = await Task.Run(() =>
             {
                 var started = DateTime.UtcNow;
                 var added = 0;
-                foreach (var folder in Folders)
+                foreach (var (folder, account) in folders)
                 {
-                    try { added += TranscriptScanner.Scan(folder, _store); }
+                    try { added += TranscriptScanner.Scan(folder, _store, account: account); }
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                     {
                         AgentLog.Line($"ACTIVITY scan of {folder} failed: {e.Message}");
                     }
                 }
                 var now = DateTimeOffset.Now;
-                var events = _store.TokenEventsSince(now - UsageStore.ActivityRetention);
+                var events = _store.TokenEventsSince(now - UsageStore.ActivityRetention, shown);
                 var built = ActivityReport.Build(events, now, TimeZoneInfo.Local, CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek);
                 if (added > 0) AgentLog.Line($"ACTIVITY read {added} answer lines, {events.Count} answers kept, {(DateTime.UtcNow - started).TotalMilliseconds:0} ms");
                 return built;
@@ -92,5 +119,12 @@ public sealed class ActivityService
         {
             _gate.Release();
         }
+    }
+
+    private Task<T> OnUi<T>(Func<T> read)
+    {
+        var done = new TaskCompletionSource<T>();
+        if (!_ui.TryEnqueue(() => done.SetResult(read()))) done.SetResult(read());
+        return done.Task;
     }
 }

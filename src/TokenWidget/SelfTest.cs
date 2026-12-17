@@ -339,7 +339,8 @@ public static partial class SelfTest
         await Task.Delay(500);
         var activity = model.Activity;
         Check("a test run reads the seeded session logs, not the real ones",
-            ActivityService.Folders is [var seeded] && seeded == ActivityService.SeedProjectsFolder && seeded.StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase));
+            ActivityService.Folders is [var (seeded, seededFor)] && seededFor == ClaudeAccount.DefaultId
+            && seeded == ActivityService.SeedProjectsFolder && seeded.StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase));
         Check("each answer counts once though the log writes it twice", activity?.Answers == SeedData.SeededAnswers && SeedData.SeededAnswers > 0,
             $"{activity?.Answers} of {SeedData.SeededAnswers}");
         Check("two sessions are running, the web app's the longest",
@@ -583,12 +584,13 @@ public static partial class SelfTest
     private static partial bool DestroyIcon(nint icon);
 
     /// A second Claude Code account (a folder next to the test store, never a real one): added from
-    /// Settings > Accounts, kept apart in the store, picked on the Usage page, followed by the tray and
-    /// the widget, renamed, and removed again.
+    /// Settings > Accounts, kept apart in the store, picked on the Usage page, followed by the tray, the
+    /// widget and Activity (or every account there), renamed, and removed again.
     private static async Task CheckAccountsAsync(MainWindow window, AppModel model)
     {
-        var accountBar = Find<SelectorBar>(window.RootElement).First(b => b.Name == "AccountBar");
-        Check("one account shows no account picker", !model.HasSeveralAccounts && accountBar.Visibility == Visibility.Collapsed);
+        var usageBar = Find<AccountBar>(window.RootElement).First();
+        var accountBar = usageBar.Selector;
+        Check("one account shows no account picker", !model.HasSeveralAccounts && usageBar.Visibility == Visibility.Collapsed);
 
         var folder = Path.Combine(AppPaths.Store + ".accounts", ".claude_selftest");
         Directory.CreateDirectory(folder);
@@ -619,7 +621,7 @@ public static partial class SelfTest
         await Task.Delay(300);
         var items = accountBar.Items.ToList();
         Check("several accounts show a picker on the Usage page, the shown one selected",
-            accountBar.Visibility == Visibility.Visible && items.Count == 2 && items[0].IsSelected
+            usageBar.Visibility == Visibility.Visible && items.Count == 2 && items[0].IsSelected
             && items[0].Text == $"{model.Accounts[0].Name} · 45%" && items[1].Text == "Selftest · 72%",
             string.Join(", ", items.Select(i => i.Text)));
         var menu = App.TrayMenu();
@@ -650,6 +652,34 @@ public static partial class SelfTest
         await Task.Delay(200);
         Check("the tray menu moves its check to the picked account", App.TrayMenu() is [{ Checked: false }, { Checked: true }, ..]);
 
+        // Activity: the picked account's own session logs, or every account's together.
+        var theirAnswers = SeedData.WriteSessionLogs(Path.Combine(folder, "projects"), DateTimeOffset.UtcNow, idPrefix: "st-", days: 10, seed: 3,
+            projectNames: ["client-portal"], runningNow: false);
+        await App.Activity.ScanAsync();
+        window.Show(SidebarPage.Activity.Id());
+        await Task.Delay(400);
+        var activityBar = Find<AccountBar>(window.RootElement).First().Selector;
+        Check("Activity shows the picked account's answers only, and offers 'All accounts'",
+            model.Activity?.Answers == theirAnswers && theirAnswers > 0 && activityBar.Items.Count == 3 && activityBar.Items[1].IsSelected
+            && activityBar.Items[2].Text == "All accounts", $"{model.Activity?.Answers} of {theirAnswers}");
+        activityBar.Items[2].IsSelected = true;
+        await App.Activity.RebuildAsync();
+        await Task.Delay(300);
+        var limitsCard = Find<Border>(window.RootElement).FirstOrDefault(b => b.Name == "LimitsCard");
+        Check("'All accounts' adds every account's answers and hides the one plan's limits",
+            model.Activity?.Answers == SeedData.SeededAnswers + theirAnswers && limitsCard?.Visibility == Visibility.Collapsed
+            && Prefs.Current.ActivityAllAccounts && ReferenceEquals(model.Selected, work), $"{model.Activity?.Answers}");
+        activityBar.Items[0].IsSelected = true;
+        await App.Activity.RebuildAsync();
+        await Task.Delay(300);
+        Check("picking an account on Activity leaves 'All accounts' and shows that account everywhere",
+            !Prefs.Current.ActivityAllAccounts && model.Selected.Account.IsDefault && model.Activity?.Answers == SeedData.SeededAnswers
+            && limitsCard?.Visibility == Visibility.Visible, $"{model.Activity?.Answers}");
+        model.Select("selftest");
+        await App.Activity.RebuildAsync();
+        window.Show(SidebarPage.Usage.Id());
+        await Task.Delay(300);
+
         model.RenameAccount("selftest", "Client");
         await Task.Delay(200);
         Check("renaming an account renames it on the Usage page and saves it",
@@ -659,7 +689,9 @@ public static partial class SelfTest
         await Task.Delay(300);
         Check("removing the shown account goes back to the first one and hides the picker",
             model.Accounts.Count == 1 && model.Selected.Account.IsDefault && model.Summary?.TrayLine() == "Session 42% · Week 45%"
-            && accountBar.Visibility == Visibility.Collapsed && Prefs.Current.RemovedAccountFolders?.Contains(folder) == true);
+            && usageBar.Visibility == Visibility.Collapsed && Prefs.Current.RemovedAccountFolders?.Contains(folder) == true);
+        await App.Activity.RebuildAsync();
+        Check("Activity goes back to the remaining account's answers", model.Activity?.Answers == SeedData.SeededAnswers, $"{model.Activity?.Answers}");
         model.RemoveAccount(ClaudeAccount.DefaultId);
         Check("the default account can't be removed", model.Accounts.Count == 1);
         Directory.Delete(AppPaths.Store + ".accounts", true);

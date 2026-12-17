@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using Xunit;
 using TokenWidget.Core;
 using TokenWidget.Core.Usage;
+using TokenWidget.Core.Activity;
 
 /// Several Claude Code accounts (ClaudeAccount): their folders, names, and their own answers and pauses in the store.
 public class AccountTests : IDisposable
@@ -50,6 +51,8 @@ public class AccountTests : IDisposable
                 CREATE TABLE state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 INSERT INTO samples (fetched_at, json) VALUES ('2026-12-17T10:00:00.000Z', '{"five_hour":null}');
                 INSERT INTO state (key, value) VALUES ('hold_until', '2026-12-17T12:00:00.000Z'), ('hold_count', '2');
+                INSERT INTO token_events VALUES ('m1', 1, 's', 'p', 'claude-opus-5-5', 1, 2, 3, 4, 5, 0);
+                INSERT INTO transcript_files VALUES ('C:\log.jsonl', 10, 10, 1);
                 PRAGMA user_version = 3;
                 """;
             cmd.ExecuteNonQuery();
@@ -59,6 +62,9 @@ public class AccountTests : IDisposable
         Assert.Equal(2, store.Hold()?.Count);
         Assert.Null(store.Latest("work"));
         Assert.Null(store.Hold("work"));
+        // Activity read before accounts is the default account's.
+        Assert.Single(store.TokenEventsSince(DateTimeOffset.UnixEpoch, [ClaudeAccount.DefaultId]));
+        Assert.Equal("", store.TranscriptFiles()[@"C:\log.jsonl"].Account);
     }
 
     [Fact]
@@ -113,6 +119,44 @@ public class AccountTests : IDisposable
         File.WriteAllText(Path.Combine(home, ".claude.json"), "{}");
         var found = ClaudeAccounts.Discover(home).Select(Path.GetFileName).ToList();
         Assert.Equal([".claude", ".claude-client", ".claude_work"], found);
+    }
+
+    [Fact]
+    public void EachAccountsActivityComesFromItsOwnLogs()
+    {
+        using var store = new UsageStore(StorePath);
+        var personal = Path.Combine(_dir, "personal", "projects", "p");
+        var work = Path.Combine(_dir, "work", "projects", "p");
+        Directory.CreateDirectory(personal);
+        Directory.CreateDirectory(work);
+        File.WriteAllText(Path.Combine(personal, "s1.jsonl"), TranscriptReaderTests.Line() + "\n");
+        File.WriteAllText(Path.Combine(work, "s2.jsonl"), TranscriptReaderTests.Line(id: "msg_2", request: "req_2") + "\n" + TranscriptReaderTests.Line(id: "msg_3", request: "req_3") + "\n");
+        var cancel = TestContext.Current.CancellationToken;
+        TranscriptScanner.Scan(Path.Combine(_dir, "personal", "projects"), store, cancel);
+        TranscriptScanner.Scan(Path.Combine(_dir, "work", "projects"), store, cancel, "work");
+        Assert.Single(store.TokenEventsSince(DateTimeOffset.UnixEpoch, [ClaudeAccount.DefaultId]));
+        Assert.Equal(2, store.TokenEventsSince(DateTimeOffset.UnixEpoch, ["work"]).Count);
+        Assert.Equal(3, store.TokenEventsSince(DateTimeOffset.UnixEpoch, ["", "work"]).Count);
+        Assert.Equal(3, store.TokenEventsSince(DateTimeOffset.UnixEpoch).Count);
+        Assert.Empty(store.TokenEventsSince(DateTimeOffset.UnixEpoch, []));
+    }
+
+    [Fact]
+    public void ALogReadForTheWrongAccountIsReadAgainAndRetagged()
+    {
+        using var store = new UsageStore(StorePath);
+        var folder = Path.Combine(_dir, ".claude_work", "projects");
+        Directory.CreateDirectory(Path.Combine(folder, "p"));
+        File.WriteAllText(Path.Combine(folder, "p", "s.jsonl"), TranscriptReaderTests.Line() + "\n");
+        var cancel = TestContext.Current.CancellationToken;
+        // Read before accounts: the answers landed on the default account.
+        TranscriptScanner.Scan(folder, store, cancel);
+        Assert.Single(store.TokenEventsSince(DateTimeOffset.UnixEpoch, [""]));
+        // Work claims the folder: unchanged, the log is still read again, and its answer moves to Work.
+        Assert.Equal(1, TranscriptScanner.Scan(folder, store, cancel, "work"));
+        Assert.Empty(store.TokenEventsSince(DateTimeOffset.UnixEpoch, [""]));
+        Assert.Single(store.TokenEventsSince(DateTimeOffset.UnixEpoch, ["work"]));
+        Assert.Equal(0, TranscriptScanner.Scan(folder, store, cancel, "work"));
     }
 
     [Fact]
