@@ -634,7 +634,20 @@ public static partial class SelfTest
             ReferenceEquals(model.Selected, work) && model.Summary?.TrayLine() == "Session 72% · Week 46%" && texts.Contains("72%")
             && Prefs.Current.SelectedAccount == "selftest", model.Summary?.TrayLine() ?? "none");
         Check("the widget names the account it shows",
-            WidgetCards.Build(model.State, CardSize.Medium, DateTimeOffset.Now, model.Selected.Name).Contains("Claude: Selftest", StringComparison.Ordinal));
+            WidgetCards.Build(model.State, CardSize.Medium, DateTimeOffset.Now, model.Selected.Account).Contains("Claude: Selftest", StringComparison.Ordinal));
+
+        // Plain `claude` only refreshes the default folder: another account's warning names its own folder,
+        // and its last numbers say they are stuck.
+        var shown = model.State;
+        model.State = shown with { Error = UsageErrorKind.TokenExpired, ErrorMessage = "expired" };
+        await Task.Delay(200);
+        var bar = Find<InfoBar>(window.RootElement).FirstOrDefault(b => b.Name == "ErrorBar");
+        var expiredCard = WidgetCards.Build(model.State, CardSize.Medium, DateTimeOffset.Now, model.Selected.Account);
+        Check("another account's expired sign-in says to run Claude Code with its folder",
+            bar is { IsOpen: true } && bar.Message.Contains($"CLAUDE_CONFIG_DIR={folder}", StringComparison.Ordinal) && expiredCard.Contains("CLAUDE_CONFIG_DIR", StringComparison.Ordinal),
+            bar?.Message ?? "no bar");
+        model.State = shown;
+        await Task.Delay(200);
         Check("the tray menu moves its check to the picked account", App.TrayMenu() is [{ Checked: false }, { Checked: true }, ..]);
 
         model.RenameAccount("selftest", "Client");

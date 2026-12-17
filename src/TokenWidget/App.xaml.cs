@@ -84,7 +84,7 @@ public partial class App : Application
             AgentLog.Line($"START {(WidgetServer.StartedByWidgetsBoard ? "by the Widgets board" : LoginItem.StartedAtLogin ? "at sign-in" : "by the user")}, package identity: {(identity ? "yes" : "no")}");
             if (identity)
             {
-                var provider = new UsageWidgetProvider(() => Model.State, () => Model.HasSeveralAccounts ? Model.Selected.Name : null, Model.Refresh, () => MainWindow.DispatcherQueue.TryEnqueue(ShowWindow));
+                var provider = new UsageWidgetProvider(() => Model.State, () => Model.HasSeveralAccounts ? Model.Selected.Account : null, Model.Refresh, () => MainWindow.DispatcherQueue.TryEnqueue(ShowWindow));
                 if (WidgetServer.Register(provider)) AgentLog.Line($"WIDGET provider registered, {provider.Count} widget(s) on the board");
             }
             Model.PropertyChanged += (_, e) =>
@@ -135,9 +135,14 @@ public partial class App : Application
         new("Quit TokenWidget", Quit),
     ];
 
-    /// "Work: Session 42% · Week 18%".
-    public static string AccountLine(AccountUsage account) =>
-        $"{account.Name}: {(account.State.Summary is { Main.Count: > 0 } s ? s.TrayLine() : account.State.Error is UsageErrorKind.NoCredentials ? "not signed in" : "no usage yet")}";
+    /// "Work: Session 42% · Week 18%", and what is wrong with its sign-in, if anything ("· sign-in expired").
+    public static string AccountLine(AccountUsage account)
+    {
+        var state = account.State;
+        var numbers = state.Summary is { Main.Count: > 0 } s ? s.TrayLine() : null;
+        var problem = state.SignInProblem;
+        return $"{account.Name}: {string.Join(" · ", new[] { numbers ?? (problem is null ? "no usage yet" : null), problem }.Where(p => p is not null))}";
+    }
 
     private static void StartTray()
     {
@@ -239,8 +244,8 @@ public partial class App : Application
             lines.Add($"{first.Title} resets in {reset}");
         if (Model.State.Error is not null) lines.Add(Model.State.Error switch
         {
-            UsageErrorKind.TokenExpired => "Sign-in expired: open Claude Code",
-            UsageErrorKind.NoCredentials => "Not signed in to Claude Code",
+            UsageErrorKind.TokenExpired => Model.Selected.Account.IsDefault ? "Sign-in expired: open Claude Code" : "Sign-in expired: open its Claude Code (CLAUDE_CONFIG_DIR)",
+            UsageErrorKind.NoCredentials => Model.Selected.Account.IsDefault ? "Not signed in to Claude Code" : "Not signed in: run Claude Code with CLAUDE_CONFIG_DIR, then /login",
             UsageErrorKind.RateLimited => "Paused by Anthropic",
             _ => "Couldn't update",
         });

@@ -116,6 +116,22 @@ public class AccountTests : IDisposable
     }
 
     [Fact]
+    public void AnotherAccountsSignInAdviceNamesItsFolder()
+    {
+        var expired = UsageState.Empty with { Error = UsageErrorKind.TokenExpired };
+        var work = new ClaudeAccount("work", @"C:\Users\me\.claude_work", "Work");
+        var personal = new ClaudeAccount(ClaudeAccount.DefaultId, @"C:\Users\me\.claude", "Personal");
+        Assert.Contains(@"CLAUDE_CONFIG_DIR=C:\Users\me\.claude_work", expired.AdviceFor(work));
+        Assert.Equal(expired.ErrorAdvice, expired.AdviceFor(personal));
+        Assert.Equal(expired.ErrorAdvice, expired.AdviceFor(null));
+        Assert.Contains("/login", (expired with { Error = UsageErrorKind.NoCredentials }).AdviceFor(work));
+        var paused = expired with { Error = UsageErrorKind.RateLimited };
+        Assert.Equal(paused.ErrorAdvice, paused.AdviceFor(work));
+        Assert.Equal("sign-in expired", expired.SignInProblem);
+        Assert.Null(paused.SignInProblem);
+    }
+
+    [Fact]
     public void AccountsAreNamedAfterTheirFolder()
     {
         Assert.Equal("Personal", ClaudeAccounts.NameFor(@"C:\Users\me\.claude"));

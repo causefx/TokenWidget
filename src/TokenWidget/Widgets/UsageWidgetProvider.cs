@@ -19,12 +19,12 @@ public sealed partial class UsageWidgetProvider : IWidgetProvider
     private readonly Dictionary<string, (CardSize Size, bool Active)> _widgets = [];
     private readonly Lock _lock = new();
     private readonly Func<UsageState> _state;
-    private readonly Func<string?> _account;
+    private readonly Func<ClaudeAccount?> _account;
     private readonly Action _refresh;
     private readonly Action _open;
 
-    /// account: the name of the account shown, when there are several (null with one).
-    public UsageWidgetProvider(Func<UsageState> state, Func<string?> account, Action refresh, Action open)
+    /// account: the account shown, when there are several (null with one).
+    public UsageWidgetProvider(Func<UsageState> state, Func<ClaudeAccount?> account, Action refresh, Action open)
     {
         _state = state;
         _account = account;

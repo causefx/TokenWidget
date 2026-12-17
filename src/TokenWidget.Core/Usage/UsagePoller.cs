@@ -32,6 +32,24 @@ public sealed record UsageState(
         UsageErrorKind.Http or UsageErrorKind.InvalidResponse => ErrorMessage,
         _ => null,
     };
+
+    /// The advice for an account: plain `claude` signs in to the default folder only, so another account's
+    /// sign-in is fixed by running Claude Code with CLAUDE_CONFIG_DIR set to its folder.
+    public string? AdviceFor(ClaudeAccount? account) => account is { IsDefault: false } a ? Error switch
+    {
+        UsageErrorKind.NoCredentials => $"No sign-in for {a.Name} yet. Run Claude Code with CLAUDE_CONFIG_DIR={a.Folder} and sign in with /login.",
+        UsageErrorKind.TokenExpired => $"The sign-in for {a.Name} has expired. Run Claude Code with CLAUDE_CONFIG_DIR={a.Folder} once and it refreshes; TokenWidget picks it up.",
+        _ => ErrorAdvice,
+    } : ErrorAdvice;
+
+    /// A word on what is wrong with the sign-in, for a line that shows an account's last numbers: they
+    /// stop moving until it is fixed. Null when the sign-in is fine.
+    public string? SignInProblem => Error switch
+    {
+        UsageErrorKind.TokenExpired => "sign-in expired",
+        UsageErrorKind.NoCredentials => "not signed in",
+        _ => null,
+    };
 }
 
 /// Fetches usage on a timer, keeps the last good answer, and backs off when told to.

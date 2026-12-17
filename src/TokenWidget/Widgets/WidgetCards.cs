@@ -13,17 +13,19 @@ public static class WidgetCards
     public const string RefreshVerb = "refresh";
     public const string OpenVerb = "open";
 
-    /// account: the name of the account shown when there are several; the header says it instead of "Claude usage".
-    public static string Build(UsageState state, CardSize size, DateTimeOffset now, string? account = null)
+    /// account: the account shown when there are several; the header names it instead of "Claude usage",
+    /// and the advice says how to fix its own sign-in.
+    public static string Build(UsageState state, CardSize size, DateTimeOffset now, ClaudeAccount? account = null)
     {
-        var title = account is { Length: > 0 } ? $"Claude: {account}" : "Claude usage";
+        var title = account is not null ? $"Claude: {account.Name}" : "Claude usage";
+        var advice = state.AdviceFor(account);
         var body = new JsonArray();
         var summary = state.Summary;
 
         if (summary is null || summary.Main.Count == 0)
         {
             body.Add(Text(title, weight: "Bolder"));
-            body.Add(Text(state.ErrorAdvice ?? "Open TokenWidget to check your usage.", subtle: true, wrap: true, size: "Small"));
+            body.Add(Text(advice ?? "Open TokenWidget to check your usage.", subtle: true, wrap: true, size: "Small"));
             return Card(body, withActions: size != CardSize.Small, state);
         }
 
@@ -55,7 +57,7 @@ public static class WidgetCards
 
         if (state.Error is not null && size != CardSize.Small)
         {
-            body.Add(Text(state.ErrorAdvice ?? "Couldn't update.", color: "Warning", size: "Small", wrap: true, spacing: "Small"));
+            body.Add(Text(advice ?? "Couldn't update.", color: "Warning", size: "Small", wrap: true, spacing: "Small"));
         }
 
         return Card(body, withActions: size == CardSize.Large, state);

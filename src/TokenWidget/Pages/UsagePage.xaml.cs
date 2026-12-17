@@ -49,7 +49,10 @@ public sealed partial class UsagePage : Page
             {
                 var item = AccountBar.Items[i];
                 var main = accounts[i].State.Summary?.Main;
-                item.Text = main is { Count: > 0 } ? $"{accounts[i].Name} · {main.Max(m => m.Percent)}%" : accounts[i].Name;
+                // A sign-in that needs fixing says so: its numbers stop moving until then.
+                var state = accounts[i].State;
+                item.Text = state.SignInProblem is { } problem ? $"{accounts[i].Name} · {problem}"
+                    : main is { Count: > 0 } ? $"{accounts[i].Name} · {main.Max(m => m.Percent)}%" : accounts[i].Name;
                 ToolTipService.SetToolTip(item, App.AccountLine(accounts[i]));
                 if (ReferenceEquals(accounts[i], Model.Selected) && !item.IsSelected) item.IsSelected = true;
             }
@@ -79,7 +82,7 @@ public sealed partial class UsagePage : Page
             UsageErrorKind.RateLimited => "Paused",
             _ => "Couldn't update",
         };
-        ErrorBar.Message = state.ErrorAdvice + (state.RetryAt is { } at && state.Error == UsageErrorKind.RateLimited
+        ErrorBar.Message = state.AdviceFor(Model.Selected.Account) + (state.RetryAt is { } at && state.Error == UsageErrorKind.RateLimited
             ? $" Next try {Core.Usage.ResetCountdown.Absolute(at, now)}." : "")
             + (state.Usage is null ? ""
                 : state.FromClaudeCode && state.FetchedAt is { } copyAt
