@@ -140,6 +140,44 @@ public class ClaudeCodeCopyTests : IDisposable
         Assert.Equal(1, Volatile.Read(ref calls));
     }
 
+    [Fact]
+    public async Task ACopyNeverShortensAServersRetryAfter()
+    {
+        using var store = new UsageStore(StorePath);
+        UsageSample? copy = null;
+        using var poller = new UsagePoller(() => new ClaudeCredential("t", null, null),
+            (_, _) => throw new UsageException(UsageErrorKind.Http, "overloaded", TimeSpan.FromMinutes(20), 529), store)
+        { ClaudeCodeCopy = () => Volatile.Read(ref copy) };
+        poller.Start();
+        await WaitFor(() => poller.State.Error == UsageErrorKind.Http);
+        var retryAfter = poller.NextAttempt;
+        Volatile.Write(ref copy, ParseText(Config(DateTimeOffset.UtcNow.AddMinutes(-1))));
+        poller.Poke();
+        await WaitFor(() => poller.State.Usage is not null);
+        Assert.Equal(retryAfter, poller.NextAttempt);
+    }
+
+    [Fact]
+    public async Task ANewTokenIsTriedAtOnceAfterAnExpiredOne()
+    {
+        using var store = new UsageStore(StorePath);
+        var credential = new ClaudeCredential("old", DateTimeOffset.UtcNow.AddMinutes(-5), null);
+        var calls = 0;
+        const string fresh = """{"five_hour":{"utilization":9,"resets_at":null},"seven_day":{"utilization":63,"resets_at":null}}""";
+        using var poller = new UsagePoller(() => Volatile.Read(ref credential), (token, _) =>
+        {
+            Assert.Equal("new", token);
+            Interlocked.Increment(ref calls);
+            return Task.FromResult((fresh, UsageParser.Parse(fresh)));
+        }, store);
+        poller.Start();
+        await WaitFor(() => poller.State.Error == UsageErrorKind.TokenExpired);
+        // Claude Code writes a new token; the credentials watcher pokes.
+        Volatile.Write(ref credential, new ClaudeCredential("new", DateTimeOffset.UtcNow.AddHours(8), null));
+        poller.Poke();
+        await WaitFor(() => Volatile.Read(ref calls) == 1 && poller.State.Error is null);
+    }
+
     private static async Task WaitFor(Func<bool> condition)
     {
         for (var i = 0; i < 100 && !condition(); i++) await Task.Delay(20, TestContext.Current.CancellationToken);

@@ -259,6 +259,18 @@ public class PollerTests : IDisposable
     }
 
     [Fact]
+    public async Task ALongForgottenPauseStartsTheLadderOver()
+    {
+        using var store = new UsageStore(_path);
+        store.SetHold(new RateLimitHold(DateTimeOffset.UtcNow.AddDays(-7), 5));
+        using var poller = new UsagePoller(() => new ClaudeCredential("t", null, null),
+            (_, _) => throw new UsageException(UsageErrorKind.RateLimited, "slow down"), store);
+        Assert.Null(poller.State.Error);
+        await poller.RefreshAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(1, store.Hold()!.Count);
+    }
+
+    [Fact]
     public async Task ALaunchWithAFreshAnswerAsksNothing()
     {
         using var store = new UsageStore(_path);

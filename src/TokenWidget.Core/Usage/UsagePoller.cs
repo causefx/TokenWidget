@@ -59,10 +59,11 @@ public sealed class UsagePoller : IDisposable
         State = FromStore();
         if (_store.Hold() is { } hold)
         {
-            _consecutiveRateLimits = hold.Count;
+            var now = _time.GetUtcNow();
+            // A pause that ended longer ago than the longest wait is history: the ladder starts over.
+            _consecutiveRateLimits = hold.Until < now - RateLimitBackoff.Ladder[^1] ? 0 : hold.Count;
             _holdUntil = hold.Until;
             // Paused, unless the saved answer is fresh anyway (Claude Code's copy came in during the pause).
-            var now = _time.GetUtcNow();
             if (hold.Until > now && !(State.FetchedAt is { } at && now - at < Interval))
                 State = State with { Error = UsageErrorKind.RateLimited, ErrorMessage = "Anthropic asked to slow down.", RetryAt = hold.Until };
         }
@@ -77,6 +78,9 @@ public sealed class UsagePoller : IDisposable
     public TimeSpan Interval { get; set { field = value < TimeSpan.FromMinutes(1) ? TimeSpan.FromMinutes(1) : value; } } = TimeSpan.FromMinutes(5);
 
     public bool IsOffline => _fetch is null;
+
+    /// When the next request may go: never before a pause or a server's retry-after ends.
+    public DateTimeOffset NextAttempt => _nextAttempt;
 
     /// Where the poller says what Anthropic answered when it refused (raw headers, never the token).
     public Action<string>? Log { get; set; }
@@ -163,7 +167,8 @@ public sealed class UsagePoller : IDisposable
         {
             if (State.FetchedAt is { } shown && copy.FetchedAt <= shown) return false;
             _store.Add(copy);
-            _nextAttempt = Later(copy.FetchedAt + Interval, _holdUntil);
+            // Only ever later: a copy never cuts short a pause or a server's retry-after.
+            _nextAttempt = Later(_nextAttempt, Later(copy.FetchedAt + Interval, _holdUntil));
             Publish(new UsageState(usage, copy.FetchedAt, null, null, null, _readCredential()?.SubscriptionType ?? State.Plan, false));
             return true;
         }
@@ -191,7 +196,6 @@ public sealed class UsagePoller : IDisposable
         try
         {
             var now = _time.GetUtcNow();
-            _lastAttempt = now;
             var credential = _readCredential();
             if (credential is null)
             {
@@ -206,6 +210,8 @@ public sealed class UsagePoller : IDisposable
                 return;
             }
             Publish(State with { IsRefreshing = true, Plan = credential.SubscriptionType ?? State.Plan });
+            // MinimumGap counts real requests only: a skipped expired token must not delay the new one.
+            _lastAttempt = now;
             try
             {
                 var (json, usage) = await _fetch(credential.Token, cancel).ConfigureAwait(false);
