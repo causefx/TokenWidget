@@ -25,6 +25,8 @@ public sealed partial class MetricCard : UserControl
         VisualStateManager.GoToState(this, UsageColors.Of(metric).ToString(), false);
 
         var pacing = metric.Pacing(now);
+        PaceMark.PlaceOnRing(PaceLayer, PaceAngle, pacing?.ExpectedUsage);
+        ToolTipService.SetToolTip(RingHost, pacing is null ? null : PaceMark.Tip(pacing.ExpectedUsage));
         ChipText.Text = pacing?.Label ?? "";
         PacingText.Text = pacing?.DeltaText ?? "";
         VisualStateManager.GoToState(this, pacing?.Zone switch
@@ -37,6 +39,7 @@ public sealed partial class MetricCard : UserControl
         }, false);
 
         // Narrator reads the card as one sentence.
-        AutomationProperties.SetName(this, $"{metric.Title}: {metric.Percent} percent used. {ResetText.Text}. {pacing?.Label}");
+        AutomationProperties.SetName(this, $"{metric.Title}: {metric.Percent} percent used"
+            + (pacing is null ? "" : $", {pacing.ExpectedUsage:0} percent at a steady pace") + $". {ResetText.Text}. {pacing?.Label}");
     }
 }

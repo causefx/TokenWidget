@@ -68,7 +68,7 @@
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <Grid Width="{StaticResource RingSize}" Height="{StaticResource RingSize}" VerticalAlignment="Center">
+            <Grid x:Name="RingHost" Width="{StaticResource RingSize}" Height="{StaticResource RingSize}" VerticalAlignment="Center">
                 <ProgressRing
                     x:Name="Ring"
                     Width="{StaticResource RingSize}"
@@ -77,6 +77,26 @@
                     Foreground="{ThemeResource UsageNormalBrush}"
                     IsIndeterminate="False"
                     Maximum="100" />
+                <!-- The steady pace: a tick across the ring, turned to where usage would be by now (PaceMark). -->
+                <Grid
+                    x:Name="PaceLayer"
+                    IsHitTestVisible="False"
+                    RenderTransformOrigin="0.5,0.5"
+                    Visibility="Collapsed">
+                    <Grid.RenderTransform>
+                        <RotateTransform x:Name="PaceAngle" />
+                    </Grid.RenderTransform>
+                    <Rectangle
+                        x:Name="PaceTick"
+                        Width="2"
+                        Height="{StaticResource PaceTickLength}"
+                        Margin="0,-4,0,0"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Top"
+                        Fill="{ThemeResource TextFillColorPrimaryBrush}"
+                        RadiusX="1"
+                        RadiusY="1" />
+                </Grid>
                 <TextBlock
                     x:Name="PercentText"
                     HorizontalAlignment="Center"

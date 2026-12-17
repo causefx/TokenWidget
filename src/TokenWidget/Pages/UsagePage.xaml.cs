@@ -4,11 +4,14 @@ using TokenWidget.Controls;
 using TokenWidget.Core.Usage;
 using TokenWidget.UI;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Shapes;
 
 namespace TokenWidget.Pages;
 
-/// The dashboard: the session and weekly rings, per-model weekly limits, extra usage, and this week's shares.
+/// The dashboard: the session and weekly rings and per-model weekly limits, each with the steady pace
+/// marked, extra usage, and this week's shares in one split bar.
 public sealed partial class UsagePage : Page
 {
     public UsagePage()
@@ -74,8 +77,7 @@ public sealed partial class UsagePage : Page
         }
         else ExtraGroup.Visibility = Visibility.Collapsed;
 
-        Fill(BreakdownList, summary.Breakdown.Select(r => (Action<MetricRow>)(row =>
-            row.Show(r.DisplayName, $"{r.PercentOfLimit:0}% of your weekly limit", r.Percent, $"{r.Percent:0}%", "Neutral"))).ToList());
+        ShowShares(summary.Breakdown);
         BreakdownGroup.Visibility = summary.Breakdown.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -100,6 +102,63 @@ public sealed partial class UsagePage : Page
         else
             ExtraRow.Show("Usage credits", $"{Money(extra.SpentMajor, currency)} of {Money((extra.MonthlyLimit ?? 0) / 100, currency)} this month",
                 extra.Percent, $"{extra.Percent}%", UsageColors.Of(extra.Percent).ToString());
+    }
+
+    /// This week's shares as one bar split by surface, the largest first and darkest, then a legend row
+    /// per surface: its swatch, name, share of the weekly limit, and share of the week.
+    private void ShowShares(IReadOnlyList<BreakdownRow> rows)
+    {
+        var shares = rows.OrderByDescending(r => r.Percent).ToList();
+        double Shade(int i) => shares.Count == 1 ? 1 : 1 - 0.6 * i / (shares.Count - 1);
+
+        ShareBar.Children.Clear();
+        ShareBar.Children.Add(new Rectangle { Style = (Style)Resources["ShareTrackStyle"] });
+        var segments = new Grid { ColumnSpacing = 2 };
+        var total = shares.Sum(r => Math.Max(0, r.Percent));
+        for (var i = 0; i < shares.Count; i++)
+        {
+            if (shares[i].Percent <= 0) continue;
+            segments.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(shares[i].Percent, GridUnitType.Star) });
+            var segment = new Rectangle { Style = (Style)Resources["ShareStyle"], Opacity = Shade(i), Tag = shares[i].Key };
+            ToolTipService.SetToolTip(segment, $"{shares[i].DisplayName}: {shares[i].Percent:0}% of this week");
+            Grid.SetColumn(segment, segments.ColumnDefinitions.Count - 1);
+            segments.Children.Add(segment);
+        }
+        // Shares that come to less than 100 leave the rest of the track empty.
+        if (total is > 0 and < 100) segments.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(100 - total, GridUnitType.Star) });
+        ShareBar.Children.Add(segments);
+
+        ShareLegend.Children.Clear();
+        ShareLegend.RowDefinitions.Clear();
+        ShareLegend.ColumnDefinitions.Clear();
+        ShareLegend.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        ShareLegend.ColumnDefinitions.Add(new ColumnDefinition());
+        ShareLegend.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        for (var i = 0; i < shares.Count; i++)
+        {
+            var r = shares[i];
+            ShareLegend.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var swatch = new Rectangle
+            {
+                Style = (Style)Resources["ShareStyle"], Opacity = Shade(i), Width = Space.Md, Height = Space.Md,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            var name = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            name.Children.Add(new TextBlock { Text = r.DisplayName, TextTrimming = TextTrimming.CharacterEllipsis });
+            name.Children.Add(new TextBlock { Text = $"{r.PercentOfLimit:0}% of your weekly limit", Style = (Style)Resources["ShareCaptionStyle"] });
+            var percent = new TextBlock
+            {
+                Text = $"{r.Percent:0}%", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
+                VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right,
+            };
+            AutomationProperties.SetName(name, $"{r.DisplayName}: {r.Percent:0}% of this week, {r.PercentOfLimit:0}% of your weekly limit");
+            foreach (var (element, column) in new (FrameworkElement, int)[] { (swatch, 0), (name, 1), (percent, 2) })
+            {
+                Grid.SetRow(element, i);
+                Grid.SetColumn(element, column);
+                ShareLegend.Children.Add(element);
+            }
+        }
     }
 
     private static string Money(double amount, string currency) =>

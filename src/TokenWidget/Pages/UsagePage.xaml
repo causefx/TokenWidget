@@ -18,6 +18,21 @@
             <Setter Property="Height" Value="1" />
             <Setter Property="Background" Value="{ThemeResource DividerStrokeColorDefaultBrush}" />
         </Style>
+        <!-- This week's shares: one bar split by surface in the accent, a step lighter each, on the bar track.
+             Shares, not limits, so not the usage colors. Rows built in code take these styles to follow the theme. -->
+        <Style x:Key="ShareStyle" TargetType="Rectangle">
+            <Setter Property="Fill" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+            <Setter Property="RadiusX" Value="2" />
+            <Setter Property="RadiusY" Value="2" />
+        </Style>
+        <Style x:Key="ShareTrackStyle" TargetType="Rectangle">
+            <Setter Property="Fill" Value="{ThemeResource UsageBarTrackBrush}" />
+            <Setter Property="RadiusX" Value="4" />
+            <Setter Property="RadiusY" Value="4" />
+        </Style>
+        <Style x:Key="ShareCaptionStyle" BasedOn="{StaticResource CaptionTextBlockStyle}" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+        </Style>
     </Page.Resources>
 
     <ScrollViewer>
@@ -134,8 +149,15 @@
                             Text="This week by surface"
                             ui:GridProbe.Area="page"
                             ui:GridProbe.Name="breakdown" />
-                        <Border Style="{StaticResource ListCardStyle}" ui:GridProbe.Area="page" ui:GridProbe.Name="breakdown-card">
-                            <StackPanel x:Name="BreakdownList" />
+                        <Border
+                            Padding="{StaticResource CardPadding}"
+                            Style="{StaticResource ListCardStyle}"
+                            ui:GridProbe.Area="page"
+                            ui:GridProbe.Name="breakdown-card">
+                            <StackPanel Spacing="{StaticResource SpaceLg}">
+                                <Grid x:Name="ShareBar" Height="{StaticResource SpaceSm}" />
+                                <Grid x:Name="ShareLegend" ColumnSpacing="{StaticResource SpaceMd}" RowSpacing="{StaticResource SpaceMd}" />
+                            </StackPanel>
                         </Border>
                     </StackPanel>
                 </StackPanel>

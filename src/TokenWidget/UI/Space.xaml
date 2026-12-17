@@ -31,6 +31,8 @@
 
     <!-- Usage page: the hero ring, and the bar and percentage columns of a list row. -->
     <x:Double x:Key="RingSize">112</x:Double>
+    <!-- The steady-pace tick across the ring's stroke, from just outside it. -->
+    <x:Double x:Key="PaceTickLength">16</x:Double>
     <GridLength x:Key="BarColumnWidth">240</GridLength>
     <GridLength x:Key="PercentColumnWidth">56</GridLength>
     <x:Double x:Key="EmptyTextMaxWidth">360</x:Double>

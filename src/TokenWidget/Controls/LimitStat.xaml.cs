@@ -19,6 +19,8 @@ public sealed partial class LimitStat : UserControl
         ResetText.Text = metric.ResetText(now);
         PaceText.Text = pace;
         VisualStateManager.GoToState(this, UsageColors.Of(metric).ToString(), false);
-        AutomationProperties.SetName(this, $"{title}: {metric.Percent}%. {ResetText.Text}. {pace}");
+        var steady = PaceMark.Expected(metric, now);
+        PaceMark.PlaceOnBar(BarHost, PaceTick, steady);
+        AutomationProperties.SetName(this, $"{title}: {metric.Percent}%" + (steady is { } s ? $", {s:0}% at a steady pace" : "") + $". {ResetText.Text}. {pace}");
     }
 }

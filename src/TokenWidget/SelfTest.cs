@@ -43,6 +43,19 @@ public static partial class SelfTest
         Check("the usage page shows the weekly ring", texts.Contains("45%") && texts.Contains("Weekly"));
         Check("the session reset counts down", texts.Any(t => t.StartsWith("Resets in 1h2", StringComparison.Ordinal)), string.Join(" | ", texts.Where(t => t.StartsWith("Resets", StringComparison.Ordinal))));
         Check("the week's shares are listed", texts.Contains("Claude Code") && texts.Contains("68%"));
+        var shareBar = Find<Grid>(window.RootElement).FirstOrDefault(g => g.Name == "ShareBar");
+        var shareSegments = shareBar is null ? [] : Find<Microsoft.UI.Xaml.Shapes.Rectangle>(shareBar).Where(r => r.Tag is string).ToList();
+        var breakdown = model.Summary?.Breakdown ?? [];
+        Check("the week's shares split one bar, the largest first and darkest",
+            breakdown.Count > 1 && shareSegments.Count == breakdown.Count(b => b.Percent > 0)
+            && (string)shareSegments[0].Tag == breakdown.MaxBy(b => b.Percent)!.Key && shareSegments[0].Opacity > shareSegments[^1].Opacity,
+            $"{shareSegments.Count} segments");
+        // The steady pace: the ring's mark turned to where usage would be by now.
+        var firstCard = Find<MetricCard>(window.RootElement).First();
+        var paceLayer = Find<Grid>(firstCard).FirstOrDefault(g => g.Name == "PaceLayer");
+        var expected = model.Summary?.Main[0].Pacing(model.Now)?.ExpectedUsage;
+        Check("the session ring marks the steady pace", expected is { } ex && paceLayer is { Visibility: Visibility.Visible, RenderTransform: RotateTransform paceTurn }
+            && Math.Abs(paceTurn.Angle - 3.6 * ex) < 0.01, $"{expected:0.#}% expected");
         Check("extra usage says why it is off", texts.Any(t => t.Contains("no credits left", StringComparison.Ordinal)));
         Check("the status line says when it was checked", texts.Any(t => t.Contains("Updated 2 min ago", StringComparison.Ordinal)), model.StatusLine);
 
@@ -327,6 +340,8 @@ public static partial class SelfTest
         Check("each priced model today has a cost bar", activity is not null && costBars == activity.TodayModels.Count(m => m.Cost > 0), $"{costBars} bars");
         var limits = Find<LimitStat>(window.RootElement).Where(l => l.Visibility == Visibility.Visible).ToList();
         Check("Activity shows the session and weekly limits in short", model.Summary?.Session is null || limits.Count == 2, $"{limits.Count}");
+        Check("the limits in short mark the steady pace", limits.Count > 0 && limits.All(l =>
+            Find<Microsoft.UI.Xaml.Shapes.Rectangle>(l).Any(r => r.Name == "PaceTick" && r.Visibility == Visibility.Visible && r.ActualWidth > 0)), $"{limits.Count}");
         Check("Activity has tips and the week in a line", activity?.Tips.Count > 0 && activity.WeekStory?.Contains("this week", StringComparison.Ordinal) == true);
 
         // Settings sits under the pages with one pane per group, not in the footer.

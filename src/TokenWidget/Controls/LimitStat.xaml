@@ -31,11 +31,27 @@
             <TextBlock x:Name="TitleText" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
             <TextBlock x:Name="PercentText" Grid.Column="1" Style="{StaticResource BodyStrongTextBlockStyle}" />
         </Grid>
-        <ProgressBar
-            x:Name="Bar"
-            Background="{ThemeResource UsageBarTrackBrush}"
-            Foreground="{ThemeResource UsageNormalBrush}"
-            Maximum="100" />
+        <!-- The bar, and the steady-pace tick over it (PaceMark sets the two columns). -->
+        <Grid x:Name="BarHost">
+            <ProgressBar
+                x:Name="Bar"
+                Grid.ColumnSpan="2"
+                Background="{ThemeResource UsageBarTrackBrush}"
+                Foreground="{ThemeResource UsageNormalBrush}"
+                VerticalAlignment="Center"
+                Maximum="100" />
+            <Rectangle
+                x:Name="PaceTick"
+                Grid.Column="1"
+                Width="2"
+                Height="{StaticResource SpaceMd}"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Center"
+                Fill="{ThemeResource TextFillColorPrimaryBrush}"
+                RadiusX="1"
+                RadiusY="1"
+                Visibility="Collapsed" />
+        </Grid>
         <StackPanel Spacing="{StaticResource SpaceXs}">
             <TextBlock
                 x:Name="ResetText"
