@@ -31,6 +31,8 @@ public static class Snapshot
         {
             ["settings-taskbar"] = ("LabelExpander", "settings-taskbar-label"),
             ["settings-colors"] = ("ColorsExpander", "settings-colors-open"),
+            // The seeded second account (APP_SEED=accounts): its name, folder, and Remove.
+            ["settings-accounts"] = ($"AccountExpander-{SeedData.WorkAccountId}", "settings-accounts-open"),
         };
 
         // A sleeping display renders nothing. Keep it on until the run quits.

@@ -13,21 +13,23 @@ public static class WidgetCards
     public const string RefreshVerb = "refresh";
     public const string OpenVerb = "open";
 
-    public static string Build(UsageState state, CardSize size, DateTimeOffset now)
+    /// account: the name of the account shown when there are several; the header says it instead of "Claude usage".
+    public static string Build(UsageState state, CardSize size, DateTimeOffset now, string? account = null)
     {
+        var title = account is { Length: > 0 } ? $"Claude: {account}" : "Claude usage";
         var body = new JsonArray();
         var summary = state.Summary;
 
         if (summary is null || summary.Main.Count == 0)
         {
-            body.Add(Text("Claude usage", weight: "Bolder"));
+            body.Add(Text(title, weight: "Bolder"));
             body.Add(Text(state.ErrorAdvice ?? "Open TokenWidget to check your usage.", subtle: true, wrap: true, size: "Small"));
             return Card(body, withActions: size != CardSize.Small, state);
         }
 
         if (size != CardSize.Small)
         {
-            body.Add(Header(state, now));
+            body.Add(Header(state, now, title));
         }
 
         foreach (var metric in summary.Main)
@@ -59,7 +61,7 @@ public static class WidgetCards
         return Card(body, withActions: size == CardSize.Large, state);
     }
 
-    private static JsonNode Header(UsageState state, DateTimeOffset now)
+    private static JsonNode Header(UsageState state, DateTimeOffset now, string title)
     {
         var updated = state.FetchedAt is { } at ? $"Updated {AppModel.Ago(now - at)}" : "";
         var right = string.Join(" · ", new[] { AppModel.PlanName(state.Plan), updated }.Where(s => !string.IsNullOrEmpty(s)));
@@ -67,7 +69,7 @@ public static class WidgetCards
         {
             ["type"] = "ColumnSet",
             ["columns"] = new JsonArray(
-                Column("stretch", Text("Claude usage", weight: "Bolder")),
+                Column("stretch", Text(title, weight: "Bolder")),
                 Column("auto", Text(right, subtle: true, size: "Small"))
             ),
         };

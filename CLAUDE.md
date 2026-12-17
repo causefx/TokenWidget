@@ -14,6 +14,14 @@ the tray, and a Widgets board widget. Local SQLite database of fetched answers, 
 - Decoding follows TokenEater's rules (`UsageParser`): a flat key with a utilization wins whole; otherwise `limits[]` fills in; null is unknown, not 0 %. Keep the tests in `UsageParserTests` passing when the API shape changes.
 - Test runs (`APP_STORE` in `%TEMP%`) are offline: no API calls, no tray icon, no widget server.
 
+## Accounts
+
+- An account is a Claude Code config folder (`Core/Usage/ClaudeAccount`): the default one (id `""`, `CLAUDE_CONFIG_DIR` or `%USERPROFILE%\.claude`), then the ones in `Prefs.Accounts`, then any other `.claude*` folder in the home folder holding a `.credentials.json`, found at launch (`AppModel.LoadAccounts`, never in test runs). Settings > Accounts adds a folder (folder picker), renames, and removes one (`Prefs.RemovedAccountFolders` keeps it from coming back). Names come from the folder (`.claude_work` is "Work"), never from the email or organization in `.claude.json`.
+- Each account has its own poller (`AppModel.Accounts`, `AccountUsage`), token, request budget, credentials watcher, and Claude Code copy: `.claude.json` inside a custom folder, next to it for the home folder's `.claude` (`ClaudeAccounts.UsageCopyPathIn`). The store keeps answers and the 429 pause per account (`samples.account`; `hold_until:<id>`), and the default account keeps the old rows and keys, so one account's pause never holds another.
+- `AppModel.State`, `Poller` and `Summary` are the selected account's (`AppModel.Selected`, `Prefs.SelectedAccount`): the window, the tray, the taskbar label, Clawd, and the widget all show one account. With two or more, the Usage page has a `SelectorBar` ("Work · 72%", the fullest limit), the tray menu lists every account with its numbers (the shown one checked, a click shows another), and the widget and tray tips name it. With one, nothing changes.
+- Activity and Clawd's `ClaudeWatch` read every account's `projects` folder together (`ActivityService.Folders`). The approval hook goes into every account's `settings.json` (`AppPaths.ClaudeSettings`); once on, launch and Add account put it in new ones too.
+- `APP_SEED=accounts` seeds a second account (Work, Max with model limits) next to the test store; `tools/snap.ps1 -Seed accounts` snapshots the picker and Settings > Accounts (`settings-accounts-open-*.png`).
+
 ## Activity (Claude Code's session logs)
 
 - The Activity page reads Claude Code's local session logs, `<config folder>\projects\**\*.jsonl` (subagent logs too), read only and shared. It keeps time, session, folder (`cwd`), model and token counts per answer, never text, and sends nothing (`Core/Activity/TranscriptReader`).
@@ -75,7 +83,7 @@ the tray, and a Widgets board widget. Local SQLite database of fetched answers, 
 - The app writes agent output (PASS lines, snapshot paths, crashes) to the file in `APP_LOG`; the tools print it. A WinUI app has no dependable stdout.
 - Snapshots, seed data, and the self-test refuse to run without `APP_STORE` in `%TEMP%`.
 - Never test against the real database in `%LOCALAPPDATA%\TokenWidget\`.
-- Snapshot scenarios: `APP_SEED=1` (Pro), `max-models`, `ultra`, `empty` (see `SeedData.cs`).
+- Snapshot scenarios: `APP_SEED=1` (Pro), `max-models`, `ultra`, `accounts`, `empty` (see `SeedData.cs`).
 - Then check the grid: `tools/grid-lint.ps1` and `tools/check-layout.ps1`. Both print PASS.
 - A change is done when the build has no errors or warnings, the grid checks pass, and you looked at the light and dark snapshots.
 - A build for other PCs: `tools/publish.ps1 -Aot` (NativeAOT, what releases ship) or `tools/publish.ps1` (self-contained JIT, no C++ linker needed). It fails on trim warnings and runs the self-test on the result. JSON goes through `AppJson` (source generated), never reflection.
@@ -90,7 +98,7 @@ the tray, and a Widgets board widget. Local SQLite database of fetched answers, 
 - Colors come from theme brushes: `TextFillColorPrimaryBrush`, `TextFillColorSecondaryBrush`, `CardBackgroundFillColorDefaultBrush`, `AccentFillColorDefaultBrush`, `AccentTextFillColorPrimaryBrush`. Never a hex color, a fixed gray, or white for text.
 - Spacing comes from `UI/Space.xaml` (`SpaceSm`, `SpaceLg`, `PageMargin`) in XAML and `Space` in code, on a 4 epx grid. Mark custom pages and cards with `ui:GridArea` and `ui:GridProbe`.
 - The window: Mica backdrop, the `TitleBar` control with the pane toggle, a left `NavigationView` with Settings under the pages. Pages open with a title in `TitleTextBlockStyle` and their commands in a `CommandBar` on the right.
-- Settings is a sidebar item right under the pages (not the footer), with one pane per group like Windows Settings: Usage, Taskbar, Usage colors, Activity colors, Widgets board, Appearance, About. `Pages/SettingsSections.cs` lists them (id, name, icon, page); each pane is a `*SettingsPage` of `SettingsCard`s under a `SettingsTitle` ("Settings › Taskbar"). A new group gets its own pane and a line there. `Show("settings")` opens the first pane.
+- Settings is a sidebar item right under the pages (not the footer), with one pane per group like Windows Settings: Usage, Accounts, Taskbar, Usage colors, Activity colors, Widgets board, Appearance, About. `Pages/SettingsSections.cs` lists them (id, name, icon, page); each pane is a `*SettingsPage` of `SettingsCard`s under a `SettingsTitle` ("Settings › Taskbar"). A new group gets its own pane and a line there. `Show("settings")` opens the first pane.
 - Every command has a `KeyboardAccelerator` and a label; the self-test checks it. Delete and arrow keys are scoped to the list (`ScopeOwner`), so they never fire in a text box.
 - Labels and buttons use sentence case: "New item", not "New Item".
 - `FontIcon` with Segoe Fluent Icons glyphs for icons.

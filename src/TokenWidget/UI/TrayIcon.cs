@@ -23,8 +23,8 @@ internal sealed unsafe partial class TrayIcon : IDisposable
     /// Left click or Enter on the icon.
     public Action? Open { get; set; }
 
-    /// Right-click menu, built when it opens. A null action draws a separator; a label alone draws a disabled line.
-    public Func<List<(string Label, Action? Run, bool Enabled)>>? Menu { get; set; }
+    /// Right-click menu, built when it opens.
+    public Func<List<TrayMenuItem>>? Menu { get; set; }
 
     /// The size Windows draws tray icons at, in pixels.
     public static int IconSize => GetSystemMetricsForDpi(49 /* SM_CXSMICON */, GetDpiForSystem());
@@ -99,7 +99,8 @@ internal sealed unsafe partial class TrayIcon : IDisposable
         var menu = CreatePopupMenu();
         for (var i = 0; i < items.Count; i++)
         {
-            var flags = items[i].Label == "-" ? 0x800u /* MF_SEPARATOR */ : items[i].Enabled ? 0u : 0x1u /* MF_GRAYED */;
+            var flags = items[i].Label == "-" ? 0x800u /* MF_SEPARATOR */
+                : (items[i].Enabled ? 0u : 0x1u /* MF_GRAYED */) | (items[i].Checked ? 0x8u /* MF_CHECKED */ : 0u);
             AppendMenuW(menu, flags, (nuint)(i + 1), items[i].Label == "-" ? null : items[i].Label);
         }
         // Without these two calls the menu stays open when the user clicks elsewhere.
@@ -148,4 +149,10 @@ internal sealed unsafe partial class TrayIcon : IDisposable
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool DestroyMenu(nint menu);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool PostMessageW(nint hwnd, uint message, nint wParam, nint lParam);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool SetForegroundWindow(nint hwnd);
+}
+
+/// A line of the tray menu: "-" is a separator, a disabled line is a caption, a checked one has a check mark.
+public readonly record struct TrayMenuItem(string Label, Action? Run = null, bool Enabled = true, bool Checked = false)
+{
+    public static readonly TrayMenuItem Separator = new("-", Enabled: false);
 }

@@ -331,7 +331,10 @@ public sealed partial class ActivityPage : Page
 
     private void OnOpenLogs(object sender, RoutedEventArgs e)
     {
-        if (ActivityService.Folder is { } folder && Directory.Exists(folder))
+        // The selected account's logs, or the first folder that exists.
+        var folders = ActivityService.Folders;
+        var own = AppPaths.IsOverridden ? null : App.Model.Selected.Account.ProjectsFolder;
+        if ((own is not null && Directory.Exists(own) ? own : folders.FirstOrDefault(Directory.Exists)) is { } folder)
             Process.Start(new ProcessStartInfo("explorer.exe", folder) { UseShellExecute = true });
     }
 }

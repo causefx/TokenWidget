@@ -4,23 +4,32 @@ using TokenWidget.Core.Activity;
 namespace TokenWidget;
 
 /// Adds or removes the approval hook in Claude Code's settings.json (ApprovalHook), from
-/// Settings > Taskbar. Only this hook's own entry changes; the file is saved whole or not at all,
-/// with the previous copy kept next to it. Test runs change their own copy in %TEMP%.
+/// Settings > Taskbar: in every account's folder, since Claude Code started with CLAUDE_CONFIG_DIR
+/// reads that folder's settings. Only this hook's own entry changes; each file is saved whole or not
+/// at all, with the previous copy kept next to it. Test runs change their own copy in %TEMP%.
 public static class ApprovalHookSetup
 {
-    public static bool IsOn
+    /// On when any account's settings have it.
+    public static bool IsOn => AppPaths.ClaudeSettings.Any(IsIn);
+
+    private static bool IsIn(string path)
     {
-        get
-        {
-            try { return AppPaths.ClaudeSettings is { } path && File.Exists(path) && ApprovalHook.IsIn(File.ReadAllText(path)); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
-        }
+        try { return File.Exists(path) && ApprovalHook.IsIn(File.ReadAllText(path)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    /// Null when done, or why it couldn't (the file is left as it was).
+    /// Null when done, or why it couldn't for one of the files (those files are left as they were).
     public static string? Set(bool on)
     {
-        if (AppPaths.ClaudeSettings is not { } path) return "Not available in this test run.";
+        var files = AppPaths.ClaudeSettings;
+        if (files.Count == 0) return "Not available in this test run.";
+        string? error = null;
+        foreach (var path in files) error ??= SetIn(path, on);
+        return error;
+    }
+
+    private static string? SetIn(string path, bool on)
+    {
         try
         {
             var text = File.Exists(path) ? File.ReadAllText(path) : null;
@@ -37,7 +46,7 @@ public static class ApprovalHookSetup
         }
         catch (JsonException)
         {
-            return "Claude Code's settings.json isn't valid JSON, so TokenWidget left it alone.";
+            return $"Claude Code's {path} isn't valid JSON, so TokenWidget left it alone.";
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

@@ -17,7 +17,7 @@ namespace TokenWidget;
 //   APP_SNAPSHOT=<dir> TokenWidget.exe      save a PNG of every page and Settings in light and dark, then quit
 //   APP_SNAPSHOT_PAGES=usage,settings        limit the snapshot pages
 //   APP_SEED=1 TokenWidget.exe              fill an empty %TEMP% store with a sample usage answer (tools/snap.ps1)
-//   APP_SEED=<scenario> ...                 pro (default), ultra, max-models, empty
+//   APP_SEED=<scenario> ...                 pro (default), ultra, max-models, accounts, empty
 //   TokenWidget.exe --selftest              run the self-test on a %TEMP% store, exit 0 or 1 (tools/selftest.ps1)
 //   APP_ACCENT=<id> TokenWidget.exe         run with another accent from Theme.All (UI/Theme.cs), or a #RRGGBB one
 //   APP_COLORS=<id> TokenWidget.exe         run with other usage colors from UsageColors.Presets (UI/UsageColors.cs)
@@ -32,7 +32,6 @@ public partial class App : Application
     private static TrayIcon? _tray, _weekTray;
     private static TaskbarLabel? _label;
     private static MascotMood? _labelMood;
-    private static FileSystemWatcher? _credentialsWatcher;
     private static bool _quitting;
 
     public App()
@@ -53,20 +52,22 @@ public partial class App : Application
 
         var store = new UsageStore(AppPaths.Store);
         SeedData.InsertIfRequested(store);
-        var configFolder = ClaudeCredentialsFile.ConfigFolder();
         UsagePoller.Fetcher? fetch = null;
         if (!IsTestRun)
         {
             var client = new UsageClient(new HttpClient { Timeout = TimeSpan.FromSeconds(30) }, ClaudeCodeVersion.Detect);
             fetch = client.FetchAsync;
         }
-        var poller = new UsagePoller(() => IsTestRun ? null : ClaudeCredentialsFile.Read(configFolder), fetch, store)
-        {
-            Log = AgentLog.Line,
-            // Claude Code's own copy of the answer: shown when newer, so the app asks Anthropic less.
-            ClaudeCodeCopy = IsTestRun ? null : new ClaudeCodeUsageCache(ClaudeCodeUsageCache.DefaultPath()).Read,
-        };
-        Model = new AppModel(store, poller);
+        // One poller per Claude Code account (config folder): each token has its own request budget.
+        UsagePoller MakePoller(ClaudeAccount account) =>
+            new(() => IsTestRun ? null : ClaudeCredentialsFile.Read(account.Folder), fetch, store, account: account.Id)
+            {
+                Log = AgentLog.Line,
+                // Claude Code's own copy of the answer, the fallback when a request fails.
+                ClaudeCodeCopy = IsTestRun ? null : new ClaudeCodeUsageCache(account.UsageCopyPath()).Read,
+            };
+        // Test runs never look for other accounts in the real home folder.
+        Model = new AppModel(store, AppModel.LoadAccounts(discover: !IsTestRun), Prefs.Current.SelectedAccount, MakePoller);
         MainWindow = new MainWindow(Model);
         // Claude Code's session logs on this PC: local files only. Test runs read the seeded copy.
         Activity = new ActivityService(Model, store, MainWindow.DispatcherQueue);
@@ -83,16 +84,17 @@ public partial class App : Application
             AgentLog.Line($"START {(WidgetServer.StartedByWidgetsBoard ? "by the Widgets board" : LoginItem.StartedAtLogin ? "at sign-in" : "by the user")}, package identity: {(identity ? "yes" : "no")}");
             if (identity)
             {
-                var provider = new UsageWidgetProvider(() => Model.State, Model.Refresh, () => MainWindow.DispatcherQueue.TryEnqueue(ShowWindow));
+                var provider = new UsageWidgetProvider(() => Model.State, () => Model.HasSeveralAccounts ? Model.Selected.Name : null, Model.Refresh, () => MainWindow.DispatcherQueue.TryEnqueue(ShowWindow));
                 if (WidgetServer.Register(provider)) AgentLog.Line($"WIDGET provider registered, {provider.Count} widget(s) on the board");
             }
             Model.PropertyChanged += (_, e) =>
             {
-                if (e.PropertyName is nameof(AppModel.State) or nameof(AppModel.Now)) WidgetServer.Provider?.UpdateAll();
+                if (e.PropertyName is nameof(AppModel.State) or nameof(AppModel.Now) or nameof(AppModel.Selected)) WidgetServer.Provider?.UpdateAll();
             };
-            WatchCredentials(configFolder);
             StartTray();
-            poller.Start();
+            Model.Start();
+            // The approval hook, once on, goes into every account's settings, a newly found one too.
+            if (ApprovalHookSetup.IsOn) ApprovalHookSetup.Set(true);
         }
 
         MainWindow.AppWindow.Closing += (_, e) =>
@@ -116,18 +118,26 @@ public partial class App : Application
 
     private static string AppIconPath => Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico");
 
-    private static List<(string, Action?, bool)> TrayMenu() =>
+    /// The tray's right-click menu. With several accounts, a line per account with its numbers, the one
+    /// shown checked: picking another shows it in the tray, on the taskbar, in the window and the widget.
+    public static List<TrayMenuItem> TrayMenu() =>
     [
-        (Model.Summary?.TrayLine() ?? "No usage data yet", null, false),
-        (Model.StatusLine, null, false),
-        ("-", null, false),
-        ("Open TokenWidget", ShowWindow, true),
-        ("Refresh now", Model.Refresh, !Model.State.IsRefreshing),
-        ("Open usage on claude.ai", () => Process.Start(new ProcessStartInfo("https://claude.ai/settings/usage") { UseShellExecute = true }), true),
-        .. (AppUpdates.ReadyVersion is { } version ? new List<(string, Action?, bool)> { ($"Restart to update to {version}", () => AppUpdates.RestartToUpdate(MainWindow.Visible), true) } : []),
-        ("-", null, false),
-        ("Quit TokenWidget", Quit, true),
+        .. Model.HasSeveralAccounts
+            ? Model.Accounts.Select(a => new TrayMenuItem(AccountLine(a), () => Model.Select(a.Account.Id), Checked: ReferenceEquals(a, Model.Selected)))
+            : [new TrayMenuItem(Model.Summary?.TrayLine() ?? "No usage data yet", Enabled: false)],
+        new(Model.StatusLine, Enabled: false),
+        TrayMenuItem.Separator,
+        new("Open TokenWidget", ShowWindow),
+        new("Refresh now", Model.Refresh, !Model.State.IsRefreshing),
+        new("Open usage on claude.ai", () => Process.Start(new ProcessStartInfo("https://claude.ai/settings/usage") { UseShellExecute = true })),
+        .. (AppUpdates.ReadyVersion is { } version ? new List<TrayMenuItem> { new($"Restart to update to {version}", () => AppUpdates.RestartToUpdate(MainWindow.Visible)) } : []),
+        TrayMenuItem.Separator,
+        new("Quit TokenWidget", Quit),
     ];
+
+    /// "Work: Session 42% · Week 18%".
+    public static string AccountLine(AccountUsage account) =>
+        $"{account.Name}: {(account.State.Summary is { Main.Count: > 0 } s ? s.TrayLine() : account.State.Error is UsageErrorKind.NoCredentials ? "not signed in" : "no usage yet")}";
 
     private static void StartTray()
     {
@@ -137,7 +147,7 @@ public partial class App : Application
         ApplyTaskbarPrefs();
         Model.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName is nameof(AppModel.State) or nameof(AppModel.Now)) UpdateTray();
+            if (e.PropertyName is nameof(AppModel.State) or nameof(AppModel.Now) or nameof(AppModel.Selected)) UpdateTray();
             if (e.PropertyName is nameof(AppModel.State)) UpdateTaskbar();
             // Clawd follows Claude Code: working, your turn, waiting for approval.
             else if (e.PropertyName is nameof(AppModel.ClaudeCode) or nameof(AppModel.Now) && _labelMood is { } shown && MoodOf(Model) != shown) UpdateTaskbar();
@@ -219,9 +229,12 @@ public partial class App : Application
         {
             var week = summary?.Weekly;
             var weekReset = week?.ShortReset(Model.Now);
-            _weekTray.SetTip(week is null ? "TokenWidget: no weekly usage yet" : $"Claude: week {week.Percent}%{(string.IsNullOrEmpty(weekReset) ? "" : $"\nResets in {weekReset}")}");
+            var weekWho = Model.HasSeveralAccounts ? Model.Selected.Name : "Claude";
+            _weekTray.SetTip(week is null ? "TokenWidget: no weekly usage yet" : $"{weekWho}: week {week.Percent}%{(string.IsNullOrEmpty(weekReset) ? "" : $"\nResets in {weekReset}")}");
         }
-        var lines = new List<string> { summary is null ? "TokenWidget: no usage yet" : $"Claude: {summary.TrayLine()}" };
+        // With several accounts the tip names the one shown.
+        var who = Model.HasSeveralAccounts ? Model.Selected.Name : "Claude";
+        var lines = new List<string> { summary is null ? $"TokenWidget: no usage yet{(Model.HasSeveralAccounts ? $" for {who}" : "")}" : $"{who}: {summary.TrayLine()}" };
         if (summary?.Main.FirstOrDefault() is { } first && first.ShortReset(Model.Now) is { Length: > 0 } reset)
             lines.Add($"{first.Title} resets in {reset}");
         if (Model.State.Error is not null) lines.Add(Model.State.Error switch
@@ -232,24 +245,6 @@ public partial class App : Application
             _ => "Couldn't update",
         });
         _tray.SetTip(string.Join("\n", lines));
-    }
-
-    /// Claude Code rewrites .credentials.json when it refreshes the token: try again at once.
-    private static void WatchCredentials(string folder)
-    {
-        if (!Directory.Exists(folder)) return;
-        _credentialsWatcher = new FileSystemWatcher(folder, ".credentials.json")
-        {
-            NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
-            EnableRaisingEvents = true,
-        };
-        void OnChange(object s, FileSystemEventArgs e)
-        {
-            if (Model.State.Error is UsageErrorKind.TokenExpired or UsageErrorKind.NoCredentials) Model.Refresh();
-        }
-        _credentialsWatcher.Changed += OnChange;
-        _credentialsWatcher.Created += OnChange;
-        _credentialsWatcher.Renamed += (s, e) => OnChange(s, e);
     }
 
     public static void ShowWindow()
@@ -282,8 +277,7 @@ public partial class App : Application
     {
         _quitting = true;
         ReleaseShell();
-        _credentialsWatcher?.Dispose();
-        Model.Poller.Dispose();
+        Model.Dispose();
         Current.Exit();
     }
 

@@ -11,6 +11,7 @@ public static class SettingsSections
     public static readonly SettingsSection[] All =
     [
         new("settings-usage", "Usage", "", typeof(UsageSettingsPage)),              // Refresh
+        new("settings-accounts", "Accounts", "\uE716", typeof(AccountsSettingsPage)),   // People
         new("settings-taskbar", "Taskbar", "", typeof(TaskbarSettingsPage)),
         new("settings-colors", "Usage colors", "", typeof(ColorsSettingsPage)),
         new("settings-activity-colors", "Activity colors", "", typeof(ActivityColorsSettingsPage)), // Personalize

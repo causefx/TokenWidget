@@ -32,10 +32,20 @@ public static class AppPaths
     /// Where Claude Code's approval hook drops a file when a permission prompt opens (ApprovalHook).
     public static string Asking => IsOverridden ? Store + ".asking" : Path.Combine(Folder, "Asking");
 
-    /// Claude Code's user settings, where the approval hook goes. Test runs use their own copy, or none.
-    public static string? ClaudeSettings =>
-        IsOverridden ? (IsTestStore ? Store + ".claude-settings.json" : null)
-        : Path.Combine(Core.Usage.ClaudeCredentialsFile.ConfigFolder(), "settings.json");
+    /// Claude Code's user settings, where the approval hook goes: one per account, since Claude Code
+    /// started with CLAUDE_CONFIG_DIR reads that folder's. Test runs use their own copy, or none.
+    public static IReadOnlyList<string> ClaudeSettings =>
+        IsOverridden ? (IsTestStore ? [Store + ".claude-settings.json"] : [])
+        : [.. App.Model.Accounts.Select(a => a.Account.SettingsPath)];
+}
+
+/// A Claude Code account in settings.json: the folder it signs in from (null for the default one,
+/// which follows CLAUDE_CONFIG_DIR) and its name.
+public sealed class AccountPrefs
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string? Folder { get; set; }
 }
 
 /// Small preferences, saved as a JSON file next to the data, so a test run keeps its own copy.
@@ -80,6 +90,12 @@ public sealed class Prefs
     public bool LabelPlate { get; set; }
     /// Clawd, Claude Code's mascot, on the taskbar label, in a mood that follows the usage.
     public bool LabelMascot { get; set; }
+    /// The Claude Code accounts (Core/Usage/ClaudeAccount), the default one first. Null until a second one shows up.
+    public List<AccountPrefs>? Accounts { get; set; }
+    /// The account the window, the tray, the taskbar and the widget show ("" is the default one).
+    public string SelectedAccount { get; set; } = "";
+    /// Folders removed in Settings > Accounts: never added back at launch.
+    public List<string>? RemovedAccountFolders { get; set; }
 
     private static Prefs? _current;
     public static Prefs Current => _current ??= Load();

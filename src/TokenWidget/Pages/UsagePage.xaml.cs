@@ -26,10 +26,46 @@ public sealed partial class UsagePage : Page
     private void OnModelChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(AppModel.State) or nameof(AppModel.Now)) Render();
+        else if (e.PropertyName is nameof(AppModel.Accounts) or nameof(AppModel.Selected)) RenderAccounts();
+    }
+
+    private bool _pickingAccount;
+
+    /// One item per account, "Work · 42%" (its fullest limit), the one shown selected. Hidden with one account.
+    private void RenderAccounts()
+    {
+        var accounts = Model.Accounts;
+        AccountBar.Visibility = accounts.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        if (accounts.Count < 2) return;
+        _pickingAccount = true;
+        try
+        {
+            if (AccountBar.Items.Count != accounts.Count || !AccountBar.Items.Select(i => i.Tag).SequenceEqual(accounts.Select(a => (object)a.Account.Id)))
+            {
+                AccountBar.Items.Clear();
+                foreach (var account in accounts) AccountBar.Items.Add(new SelectorBarItem { Tag = account.Account.Id });
+            }
+            for (var i = 0; i < accounts.Count; i++)
+            {
+                var item = AccountBar.Items[i];
+                var main = accounts[i].State.Summary?.Main;
+                item.Text = main is { Count: > 0 } ? $"{accounts[i].Name} · {main.Max(m => m.Percent)}%" : accounts[i].Name;
+                ToolTipService.SetToolTip(item, App.AccountLine(accounts[i]));
+                if (ReferenceEquals(accounts[i], Model.Selected) && !item.IsSelected) item.IsSelected = true;
+            }
+        }
+        finally { _pickingAccount = false; }
+    }
+
+    private void OnAccountPicked(SelectorBar sender, SelectorBarSelectionChangedEventArgs e)
+    {
+        if (_pickingAccount || sender.SelectedItem?.Tag is not string id) return;
+        Model.Select(id);
     }
 
     private void Render()
     {
+        RenderAccounts();
         var state = Model.State;
         var now = Model.Now;
         StatusText.Text = Model.StatusLine;

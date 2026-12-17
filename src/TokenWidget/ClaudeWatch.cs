@@ -10,7 +10,8 @@ public sealed class ClaudeWatch(AppModel model, DispatcherQueue ui)
 {
     public static readonly TimeSpan Every = TimeSpan.FromSeconds(2);
 
-    private SessionWatch? _watch;
+    /// One watch per account's logs; Claude Code may run on several accounts at once.
+    private readonly Dictionary<string, SessionWatch> _watches = new(StringComparer.OrdinalIgnoreCase);
     private ClaudeCodeState _last;
 
     public void Start()
@@ -29,10 +30,16 @@ public sealed class ClaudeWatch(AppModel model, DispatcherQueue ui)
     private void Check()
     {
         var state = ClaudeCodeState.Idle;
-        if (Prefs.Current.TaskbarLabel && Prefs.Current.LabelMascot && ActivityService.Folder is { } folder)
+        if (Prefs.Current.TaskbarLabel && Prefs.Current.LabelMascot)
         {
-            _watch ??= new SessionWatch(folder, AppPaths.Asking);
-            state = _watch.Check(DateTimeOffset.Now);
+            // The most pressing state across accounts wins, as it does across sessions.
+            var now = DateTimeOffset.Now;
+            foreach (var folder in ActivityService.Folders)
+            {
+                if (!_watches.TryGetValue(folder, out var watch)) _watches[folder] = watch = new SessionWatch(folder, AppPaths.Asking);
+                var found = watch.Check(now);
+                if (found > state) state = found;
+            }
         }
         if (state != _last) AgentLog.Line($"CLAUDE {_last} -> {state}");
         _last = state;

@@ -53,14 +53,16 @@ public sealed class UsagePoller : IDisposable
     private DateTimeOffset _holdUntil;
 
     /// fetch null: offline mode (tests, snapshots), the poller only shows what the store holds.
-    public UsagePoller(Func<ClaudeCredential?> readCredential, Fetcher? fetch, UsageStore store, TimeProvider? time = null)
+    /// account: whose answers and pause in the store are this poller's (ClaudeAccount.Id, "" for the default one).
+    public UsagePoller(Func<ClaudeCredential?> readCredential, Fetcher? fetch, UsageStore store, TimeProvider? time = null, string account = ClaudeAccount.DefaultId)
     {
         _readCredential = readCredential;
         _fetch = fetch;
         _store = store;
         _time = time ?? TimeProvider.System;
+        Account = account;
         State = FromStore();
-        if (_store.Hold() is { } hold)
+        if (_store.Hold(Account) is { } hold)
         {
             var now = _time.GetUtcNow();
             // A pause that ended longer ago than the longest wait is history: the ladder starts over.
@@ -71,7 +73,13 @@ public sealed class UsagePoller : IDisposable
         }
     }
 
+    /// The account this poller asks for: one poller per sign-in token, so each keeps its own budget.
+    public string Account { get; }
+
     public UsageState State { get; private set; }
+
+    /// " [work]" in the log for an account other than the default one.
+    private string Tag => Account.Length == 0 ? "" : $" [{Account}]";
 
     /// Raised on a worker thread: marshal to the UI thread before touching controls.
     public event Action<UsageState>? Changed;
@@ -97,7 +105,7 @@ public sealed class UsagePoller : IDisposable
     private UsageState FromStore()
     {
         var plan = _readCredential()?.SubscriptionType;
-        if (_store.Latest() is not { } latest) return UsageState.Empty with { Plan = plan };
+        if (_store.Latest(Account) is not { } latest) return UsageState.Empty with { Plan = plan };
         try { return UsageState.Empty with { Usage = UsageParser.Parse(latest.Json), FetchedAt = latest.FetchedAt, Plan = plan }; }
         catch (JsonException) { return UsageState.Empty with { Plan = plan }; }
     }
@@ -178,7 +186,7 @@ public sealed class UsagePoller : IDisposable
         try { usage = UsageParser.Parse(copy.Json); }
         catch (JsonException) { return; }
         if (!IsAhead(usage, copy.FetchedAt, State.Usage, State.FetchedAt)) return;
-        Log?.Invoke($"USAGE {State.Error}: showing Claude Code's copy from {copy.FetchedAt:u}, next try {_nextAttempt:u}");
+        Log?.Invoke($"USAGE {State.Error}{Tag}: showing Claude Code's copy from {copy.FetchedAt:u}, next try {_nextAttempt:u}");
         Publish(State with { Usage = usage, FetchedAt = copy.FetchedAt, FromClaudeCode = true });
     }
 
@@ -235,8 +243,8 @@ public sealed class UsagePoller : IDisposable
             {
                 var (json, usage) = await _fetch(credential.Token, cancel).ConfigureAwait(false);
                 now = _time.GetUtcNow();
-                _store.Add(new UsageSample(now, json));
-                if (_consecutiveRateLimits != 0 || _holdUntil != default) _store.SetHold(null);
+                _store.Add(new UsageSample(now, json), Account);
+                if (_consecutiveRateLimits != 0 || _holdUntil != default) _store.SetHold(null, Account);
                 _consecutiveRateLimits = 0;
                 _holdUntil = default;
                 _nextAttempt = now + Interval;
@@ -247,15 +255,15 @@ public sealed class UsagePoller : IDisposable
                 var (retryAt, count) = RateLimitBackoff.Next(_consecutiveRateLimits, e.RetryAfter, _time.GetUtcNow());
                 _consecutiveRateLimits = count;
                 _holdUntil = retryAt;
-                _store.SetHold(new RateLimitHold(retryAt, count));
-                Log?.Invoke($"USAGE 429 {e.Detail}, next try {retryAt:u} (ladder step {count})");
+                _store.SetHold(new RateLimitHold(retryAt, count), Account);
+                Log?.Invoke($"USAGE 429{Tag} {e.Detail}, next try {retryAt:u} (ladder step {count})");
                 Fail(e.Kind, e.Message, retryAt);
             }
             catch (UsageException e)
             {
                 // A server error's retry-after, when longer than the interval, wins.
                 var wait = e.RetryAfter is { } r && r > Interval ? r : Interval;
-                if (e.StatusCode is >= 500) Log?.Invoke($"USAGE HTTP {e.StatusCode} {e.Detail}");
+                if (e.StatusCode is >= 500) Log?.Invoke($"USAGE HTTP {e.StatusCode}{Tag} {e.Detail}");
                 Fail(e.Kind, e.Message, _time.GetUtcNow() + wait);
             }
         }

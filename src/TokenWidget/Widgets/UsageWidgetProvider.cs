@@ -19,12 +19,15 @@ public sealed partial class UsageWidgetProvider : IWidgetProvider
     private readonly Dictionary<string, (CardSize Size, bool Active)> _widgets = [];
     private readonly Lock _lock = new();
     private readonly Func<UsageState> _state;
+    private readonly Func<string?> _account;
     private readonly Action _refresh;
     private readonly Action _open;
 
-    public UsageWidgetProvider(Func<UsageState> state, Action refresh, Action open)
+    /// account: the name of the account shown, when there are several (null with one).
+    public UsageWidgetProvider(Func<UsageState> state, Func<string?> account, Action refresh, Action open)
     {
         _state = state;
+        _account = account;
         _refresh = refresh;
         _open = open;
         // Widgets pinned before this process started: the board still shows them.
@@ -105,7 +108,7 @@ public sealed partial class UsageWidgetProvider : IWidgetProvider
         {
             WidgetManager.GetDefault().UpdateWidget(new WidgetUpdateRequestOptions(widgetId)
             {
-                Template = WidgetCards.Build(_state(), size, DateTimeOffset.Now),
+                Template = WidgetCards.Build(_state(), size, DateTimeOffset.Now, _account()),
                 Data = "{}",
             });
         }

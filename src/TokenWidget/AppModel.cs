@@ -31,22 +31,37 @@ public static class SidebarPages
         Enum.GetValues<SidebarPage>().Cast<SidebarPage?>().FirstOrDefault(p => p!.Value.Id() == id);
 }
 
+/// One Claude Code account and the poller that asks for it. Each sign-in token has its own budget,
+/// so each account has its own poller, pause, and credentials watcher.
+public sealed class AccountUsage(ClaudeAccount account, UsagePoller poller)
+{
+    public ClaudeAccount Account { get; internal set; } = account;
+    public UsagePoller Poller { get; } = poller;
+    public UsageState State => Poller.State;
+    public string Name => Account.Name;
+    internal FileSystemWatcher? Watcher { get; set; }
+}
+
 /// App-wide state that pages, the tray, the widget and the self-test share.
-/// The poller raises changes on a worker thread; this model moves them to the UI thread.
+/// The pollers raise changes on a worker thread; this model moves them to the UI thread.
+/// State, Poller and Summary are the selected account's, so every screen shows one account at a time.
 public partial class AppModel : ObservableObject
 {
     private readonly DispatcherQueue _ui;
     private readonly DispatcherQueueTimer _clock;
+    private readonly Func<ClaudeAccount, UsagePoller> _makePoller;
+    private bool _live;
 
-    public AppModel(UsageStore store, UsagePoller poller)
+    /// makePoller builds an account's poller (offline in test runs); the pollers start with Start().
+    public AppModel(UsageStore store, IReadOnlyList<ClaudeAccount> accounts, string selected, Func<ClaudeAccount, UsagePoller> makePoller)
     {
         Store = store;
-        Poller = poller;
+        _makePoller = makePoller;
         _ui = DispatcherQueue.GetForCurrentThread();
-        State = poller.State;
+        Accounts = [.. accounts.Select(Open)];
+        Selected = Accounts.FirstOrDefault(a => a.Account.Id == selected) ?? Accounts[0];
+        State = Selected.State;
         Page = SidebarPages.FromId(Prefs.Current.LastPage) ?? SidebarPage.Usage;
-        poller.Interval = TimeSpan.FromMinutes(Prefs.Current.RefreshMinutes);
-        poller.Changed += state => _ui.TryEnqueue(() => State = state);
 
         // Countdowns and "updated 3 min ago" move on their own between fetches.
         _clock = _ui.CreateTimer();
@@ -55,8 +70,153 @@ public partial class AppModel : ObservableObject
         _clock.Start();
     }
 
+    private AccountUsage Open(ClaudeAccount account)
+    {
+        var poller = _makePoller(account);
+        poller.Interval = TimeSpan.FromMinutes(Prefs.Current.RefreshMinutes);
+        var entry = new AccountUsage(account, poller);
+        poller.Changed += state => _ui.TryEnqueue(() =>
+        {
+            if (!Accounts.Contains(entry)) return;
+            if (ReferenceEquals(entry, Selected)) State = state;
+            OnPropertyChanged(nameof(Accounts));
+        });
+        return entry;
+    }
+
+    /// Starts asking Anthropic for every account, and watches each sign-in. Not in test runs.
+    public void Start()
+    {
+        _live = true;
+        foreach (var account in Accounts) StartAccount(account);
+    }
+
+    private static void StartAccount(AccountUsage account)
+    {
+        account.Watcher = WatchCredentials(account);
+        account.Poller.Start();
+    }
+
+    /// Claude Code rewrites .credentials.json when it refreshes the token: try again at once.
+    private static FileSystemWatcher? WatchCredentials(AccountUsage account)
+    {
+        if (!Directory.Exists(account.Account.Folder)) return null;
+        var watcher = new FileSystemWatcher(account.Account.Folder, ".credentials.json")
+        {
+            NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
+            EnableRaisingEvents = true,
+        };
+        void OnChange(object s, FileSystemEventArgs e)
+        {
+            if (account.State.Error is UsageErrorKind.TokenExpired or UsageErrorKind.NoCredentials) account.Poller.Poke();
+        }
+        watcher.Changed += OnChange;
+        watcher.Created += OnChange;
+        watcher.Renamed += (s, e) => OnChange(s, e);
+        return watcher;
+    }
+
+    /// Every Claude Code account, the default one first. Replaced whole, so other threads read a stable list.
+    /// PropertyChanged(Accounts) also fires when any account's numbers move, or one is renamed or picked.
+    public IReadOnlyList<AccountUsage> Accounts { get; private set; }
+
+    /// The account the window, the tray, the taskbar label and the widget show.
+    public AccountUsage Selected { get; private set; }
+
+    public bool HasSeveralAccounts => Accounts.Count > 1;
+
+    public void Select(string id)
+    {
+        if (Accounts.FirstOrDefault(a => a.Account.Id == id) is not { } account || ReferenceEquals(account, Selected)) return;
+        Selected = account;
+        State = account.State;
+        Prefs.Current.SelectedAccount = id;
+        Prefs.Current.Save();
+        OnPropertyChanged(nameof(Selected));
+        OnPropertyChanged(nameof(Accounts));
+    }
+
+    /// Adds a Claude Code folder as an account and starts asking for it. Null when it is already one.
+    public AccountUsage? AddAccount(string folder, string? name = null)
+    {
+        if (Accounts.Any(a => ClaudeAccounts.Same(a.Account.Folder, folder))) return null;
+        var account = new ClaudeAccount(ClaudeAccounts.NewId(folder, Accounts.Select(a => a.Account.Id)), folder, name ?? ClaudeAccounts.NameFor(folder));
+        var entry = Open(account);
+        Accounts = [.. Accounts, entry];
+        if (Prefs.Current.RemovedAccountFolders is { } removed) removed.RemoveAll(f => ClaudeAccounts.Same(f, folder));
+        if (_live) StartAccount(entry);
+        AgentLog.Line($"ACCOUNT added {account}");
+        SaveAccounts();
+        return entry;
+    }
+
+    /// Stops asking for an account. Its saved answers stay, and it is not added back at launch.
+    public void RemoveAccount(string id)
+    {
+        if (Accounts.FirstOrDefault(a => a.Account.Id == id) is not { Account.IsDefault: false } account) return;
+        Accounts = [.. Accounts.Where(a => !ReferenceEquals(a, account))];
+        account.Watcher?.Dispose();
+        account.Poller.Dispose();
+        (Prefs.Current.RemovedAccountFolders ??= []).Add(account.Account.Folder);
+        AgentLog.Line($"ACCOUNT removed {account.Account}");
+        if (ReferenceEquals(account, Selected)) Select(Accounts[0].Account.Id);
+        SaveAccounts();
+    }
+
+    public void RenameAccount(string id, string name)
+    {
+        name = name.Trim();
+        if (name.Length == 0 || Accounts.FirstOrDefault(a => a.Account.Id == id) is not { } account || account.Name == name) return;
+        account.Account = account.Account with { Name = name };
+        SaveAccounts();
+    }
+
+    private void SaveAccounts()
+    {
+        Prefs.Current.Accounts = [.. Accounts.Select(a => new AccountPrefs { Id = a.Account.Id, Name = a.Name, Folder = a.Account.IsDefault ? null : a.Account.Folder })];
+        Prefs.Current.Save();
+        OnPropertyChanged(nameof(Accounts));
+    }
+
+    /// The accounts at launch: the default folder (CLAUDE_CONFIG_DIR or %USERPROFILE%\.claude), the ones
+    /// in settings.json, then, when discover is on, any other signed-in .claude* folder in the home folder.
+    public static List<ClaudeAccount> LoadAccounts(bool discover)
+    {
+        var defaultFolder = ClaudeCredentialsFile.ConfigFolder();
+        var saved = Prefs.Current.Accounts ?? [];
+        var list = new List<ClaudeAccount>
+        {
+            new(ClaudeAccount.DefaultId, defaultFolder, saved.FirstOrDefault(p => p.Id == ClaudeAccount.DefaultId)?.Name is { Length: > 0 } n ? n : ClaudeAccounts.NameFor(defaultFolder)),
+        };
+        bool Known(string folder) => list.Any(a => ClaudeAccounts.Same(a.Folder, folder));
+        foreach (var p in saved)
+        {
+            if (p.Id == ClaudeAccount.DefaultId || p.Folder is not { Length: > 0 } folder || Known(folder) || list.Any(a => a.Id == p.Id)) continue;
+            list.Add(new(p.Id, folder, p.Name is { Length: > 0 } ? p.Name : ClaudeAccounts.NameFor(folder)));
+        }
+        if (discover)
+        {
+            var removed = Prefs.Current.RemovedAccountFolders ?? [];
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            foreach (var folder in ClaudeAccounts.Discover(home))
+            {
+                if (Known(folder) || removed.Any(r => ClaudeAccounts.Same(r, folder))) continue;
+                list.Add(new(ClaudeAccounts.NewId(folder, list.Select(a => a.Id)), folder, ClaudeAccounts.NameFor(folder)));
+                AgentLog.Line($"ACCOUNT found {list[^1]}");
+            }
+            if (list.Count > 1 && list.Count != saved.Count)
+            {
+                Prefs.Current.Accounts = [.. list.Select(a => new AccountPrefs { Id = a.Id, Name = a.Name, Folder = a.IsDefault ? null : a.Folder })];
+                Prefs.Current.Save();
+            }
+        }
+        return list;
+    }
+
     public UsageStore Store { get; }
-    public UsagePoller Poller { get; }
+
+    /// The selected account's poller.
+    public UsagePoller Poller => Selected.Poller;
 
     [ObservableProperty]
     public partial UsageState State { get; set; }
@@ -125,6 +285,15 @@ public partial class AppModel : ObservableObject
     {
         Prefs.Current.RefreshMinutes = minutes;
         if (!AppPaths.IsOverridden) Prefs.Current.Save();
-        Poller.Interval = TimeSpan.FromMinutes(minutes);
+        foreach (var account in Accounts) account.Poller.Interval = TimeSpan.FromMinutes(minutes);
+    }
+
+    public void Dispose()
+    {
+        foreach (var account in Accounts)
+        {
+            account.Watcher?.Dispose();
+            account.Poller.Dispose();
+        }
     }
 }

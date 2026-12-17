@@ -71,6 +71,15 @@
                         </AppBarButton>
                     </CommandBar>
                 </Grid>
+                <!-- With several Claude Code accounts: which one shows here, in the tray, on the taskbar and in the widget. -->
+                <SelectorBar
+                    x:Name="AccountBar"
+                    Margin="0,0,0,8"
+                    AutomationProperties.Name="Account"
+                    SelectionChanged="OnAccountPicked"
+                    Visibility="Collapsed"
+                    ui:GridProbe.Area="page"
+                    ui:GridProbe.Name="accounts" />
                 <TextBlock
                     x:Name="StatusText"
                     Margin="0,0,0,24"

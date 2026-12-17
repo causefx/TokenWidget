@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="TokenWidget.Pages.AccountsSettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:TokenWidget.Controls"
+    xmlns:toolkit="using:CommunityToolkit.WinUI.Controls"
+    xmlns:ui="using:TokenWidget.UI">
+
+    <Page.Resources>
+        <!-- "Shown" on the account shown now. A style, not a brush looked up in code, so it follows light and dark. -->
+        <Style x:Key="ShownStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </Page.Resources>
+
+    <!-- A pane under Settings, like Windows Settings: the title, then one card per account and one to add one. -->
+    <ScrollViewer>
+        <!-- The Grid centers the column. A ScrollViewer places a child with MaxWidth by its
+             desired width, so in a maximized window the column slides off the right edge. -->
+        <Grid>
+            <StackPanel
+                MaxWidth="{StaticResource ContentMaxWidth}"
+                Padding="{StaticResource PageMargin}"
+                ui:GridArea.Name="page"
+                ui:GridArea.Inset="{StaticResource SpaceXxl}">
+                <controls:SettingsTitle
+                    Margin="{StaticResource PageHeaderMargin}"
+                    Section="Accounts"
+                    ui:GridProbe.Area="page"
+                    ui:GridProbe.Name="title" />
+
+                <StackPanel Spacing="{StaticResource SpaceXs}" ui:GridProbe.Area="page" ui:GridProbe.Name="cards">
+                    <!-- One expander per account, built in code: its name, its folder, and Remove. -->
+                    <StackPanel x:Name="AccountList" Spacing="{StaticResource SpaceXs}" />
+
+                    <toolkit:SettingsCard
+                        x:Name="AddCard"
+                        Description="Pick another Claude Code folder. To sign in to a second account, run Claude Code with CLAUDE_CONFIG_DIR set to a new folder, then /login."
+                        Header="Add an account">
+                        <toolkit:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE8FA;" />
+                        </toolkit:SettingsCard.HeaderIcon>
+                        <Button x:Name="AddButton" Click="OnAdd" Content="Add folder" />
+                    </toolkit:SettingsCard>
+                    <InfoBar x:Name="AddInfo" IsOpen="False" />
+                </StackPanel>
+
+                <TextBlock
+                    Margin="0,16,0,0"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="Read only: TokenWidget never changes or refreshes a sign-in. Each account asks Anthropic on its own, so one being paused never holds another. Activity counts every account's sessions."
+                    TextWrapping="Wrap"
+                    ui:GridProbe.Area="page"
+                    ui:GridProbe.Name="note" />
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</Page>

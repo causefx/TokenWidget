@@ -7,6 +7,7 @@ namespace TokenWidget;
 ///   APP_SEED=1 or pro     a Pro plan: session and weekly, credits off, the week's shares
 ///   APP_SEED=max-models   a Max plan with Sonnet, Opus and Fable weekly limits and credits on
 ///   APP_SEED=ultra        Claude Ultra: a weekly limit and no 5-hour window
+///   APP_SEED=accounts     two accounts: Personal on Pro, and Work on a Max plan with model limits
 ///   APP_SEED=empty        nothing: the empty state
 /// Every scenario but empty also writes sample Claude Code session logs for the Activity page.
 public static class SeedData
@@ -20,10 +21,26 @@ public static class SeedData
             AgentLog.Line("APP_SEED ignored: APP_STORE must be a file in %TEMP%");
             return;
         }
+        if (scenario == "accounts") AddWorkAccount();
         if (store.Count() > 0) return;
         var now = DateTimeOffset.UtcNow;
         store.Add(new UsageSample(now.AddMinutes(-2), Json(scenario, now)));
+        if (scenario == "accounts") store.Add(new UsageSample(now.AddMinutes(-4), Json("max-models", now)), WorkAccountId);
         WriteSessionLogs(ActivityService.SeedProjectsFolder, now);
+    }
+
+    public const string WorkAccountId = "work";
+
+    /// A second account in the test run's settings, signing in from a folder next to the test store (never a real one).
+    private static void AddWorkAccount()
+    {
+        if (Prefs.Current.Accounts is { Count: > 1 }) return;
+        Prefs.Current.Accounts =
+        [
+            new AccountPrefs { Id = Core.Usage.ClaudeAccount.DefaultId, Name = "Personal" },
+            new AccountPrefs { Id = WorkAccountId, Name = "Work", Folder = AppPaths.Store + ".work" },
+        ];
+        Prefs.Current.Save();
     }
 
     /// Sample Claude Code session logs for the Activity page, shaped like real ones (December 2026):

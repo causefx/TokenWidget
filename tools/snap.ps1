@@ -6,7 +6,7 @@
 #        tools/snap.ps1 -Track '#3A2B1C'  a picked background for rings and bars
 #        tools/snap.ps1 -ActivityColor '#E8C547' -ActivityTrack '#3A2B1C'  picked Activity bars and background
 #        tools/snap.ps1 -Grid               draw the grid and the layout probes
-#        tools/snap.ps1 -Seed empty         another sample scenario from SeedData.cs (pro, max-models, ultra, empty)
+#        tools/snap.ps1 -Seed empty         another sample scenario from SeedData.cs (pro, max-models, ultra, accounts, empty)
 # Writes %TEMP%\TokenWidget-shots-<checkout>\<page>-light.png and -dark.png, each with a -layout.json.
 # -Pages is an array: PowerShell turns `-Pages usage,settings` into one before the script sees it.
 param([string[]]$Pages = @(), [string]$Accent = '', [string]$Colors = '', [string]$Track = '', [string]$ActivityColor = '', [string]$ActivityTrack = '', [string]$Seed = '1', [switch]$Grid)

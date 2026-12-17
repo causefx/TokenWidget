@@ -1,12 +1,10 @@
-using System.Diagnostics;
-using TokenWidget.Core.Usage;
 using TokenWidget.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
 namespace TokenWidget.Pages;
 
-/// Settings › Usage: where the sign-in comes from, how often to ask, and starting with Windows.
+/// Settings › Usage: the accounts it checks, how often to ask, and starting with Windows.
 public sealed partial class UsageSettingsPage : Page
 {
     private bool _loading = true;
@@ -15,9 +13,11 @@ public sealed partial class UsageSettingsPage : Page
     {
         InitializeComponent();
 
-        var folder = ClaudeCredentialsFile.ConfigFolder();
-        var custom = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR"));
-        AccountCard.Description = $"{(custom ? "CLAUDE_CONFIG_DIR: " : "")}{folder}. Read only: TokenWidget never changes or refreshes your sign-in.";
+        // Each account is a Claude Code folder: with one, where it signs in from; with several, their names.
+        var accounts = App.Model.Accounts;
+        AccountCard.Description = (accounts.Count == 1 ? accounts[0].Account.Folder
+            : string.Join(", ", accounts.SkipLast(1).Select(a => a.Name)) + " and " + accounts[^1].Name)
+            + ". Read only: TokenWidget never changes or refreshes a sign-in.";
 
         foreach (var minutes in Intervals) IntervalBox.Items.Add(new ComboBoxItem { Content = $"{minutes} minutes", Tag = minutes });
         IntervalBox.SelectedIndex = Math.Max(0, Array.IndexOf(Intervals, Prefs.Current.RefreshMinutes));
@@ -41,9 +41,5 @@ public sealed partial class UsageSettingsPage : Page
         LoginItem.Set(LoginSwitch.IsOn);
     }
 
-    private void OnOpenClaudeFolder(object sender, RoutedEventArgs e)
-    {
-        var folder = ClaudeCredentialsFile.ConfigFolder();
-        if (Directory.Exists(folder)) Process.Start(new ProcessStartInfo("explorer.exe", folder) { UseShellExecute = true });
-    }
+    private void OnManageAccounts(object sender, RoutedEventArgs e) => App.MainWindow.Show("settings-accounts");
 }

@@ -24,11 +24,11 @@
                     ui:GridProbe.Name="title" />
 
                 <StackPanel Spacing="{StaticResource SpaceXs}" ui:GridProbe.Area="page" ui:GridProbe.Name="cards">
-                    <toolkit:SettingsCard x:Name="AccountCard" Header="Claude Code sign-in">
+                    <toolkit:SettingsCard x:Name="AccountCard" Header="Claude Code accounts">
                         <toolkit:SettingsCard.HeaderIcon>
                             <FontIcon Glyph="&#xE77B;" />
                         </toolkit:SettingsCard.HeaderIcon>
-                        <Button Click="OnOpenClaudeFolder" Content="Open folder" />
+                        <Button Click="OnManageAccounts" Content="Manage accounts" />
                     </toolkit:SettingsCard>
                     <toolkit:SettingsCard Description="How often TokenWidget asks Anthropic for your usage. Asking more often can get it paused." Header="Check every">
                         <toolkit:SettingsCard.HeaderIcon>

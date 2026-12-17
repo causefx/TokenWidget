@@ -73,6 +73,12 @@ public sealed class UsageStore : IDisposable
             value TEXT NOT NULL
         );
         """,
+        // Several Claude Code accounts (ClaudeAccount): each answer says whose it is. Answers saved
+        // before this step are the default account's ("").
+        """
+        ALTER TABLE samples ADD COLUMN account TEXT NOT NULL DEFAULT '';
+        CREATE INDEX samples_account ON samples(account, fetched_at);
+        """,
     ];
 
     private void Migrate()
@@ -87,12 +93,14 @@ public sealed class UsageStore : IDisposable
         }
     }
 
-    public void Add(UsageSample sample)
+    /// Saves an answer for an account (ClaudeAccount.Id; "" is the default one).
+    public void Add(UsageSample sample, string account = "")
     {
         lock (_lock)
         {
             using var cmd = _db.CreateCommand();
-            cmd.CommandText = "INSERT INTO samples (fetched_at, json) VALUES ($at, $json); DELETE FROM samples WHERE fetched_at < $cutoff;";
+            cmd.CommandText = "INSERT INTO samples (fetched_at, json, account) VALUES ($at, $json, $account); DELETE FROM samples WHERE fetched_at < $cutoff;";
+            cmd.Parameters.AddWithValue("$account", account);
             cmd.Parameters.AddWithValue("$at", Stamp(sample.FetchedAt));
             cmd.Parameters.AddWithValue("$json", sample.Json);
             cmd.Parameters.AddWithValue("$cutoff", Stamp(sample.FetchedAt - Retention));
@@ -100,24 +108,27 @@ public sealed class UsageStore : IDisposable
         }
     }
 
-    public UsageSample? Latest()
+    /// The account's newest answer.
+    public UsageSample? Latest(string account = "")
     {
         lock (_lock)
         {
             using var cmd = _db.CreateCommand();
-            cmd.CommandText = "SELECT fetched_at, json FROM samples ORDER BY fetched_at DESC, id DESC LIMIT 1;";
+            cmd.CommandText = "SELECT fetched_at, json FROM samples WHERE account = $account ORDER BY fetched_at DESC, id DESC LIMIT 1;";
+            cmd.Parameters.AddWithValue("$account", account);
             using var reader = cmd.ExecuteReader();
             return reader.Read() ? new UsageSample(Parse(reader.GetString(0)), reader.GetString(1)) : null;
         }
     }
 
-    /// Samples since a date, oldest first.
-    public List<UsageSample> Since(DateTimeOffset from)
+    /// An account's samples since a date, oldest first.
+    public List<UsageSample> Since(DateTimeOffset from, string account = "")
     {
         lock (_lock)
         {
             using var cmd = _db.CreateCommand();
-            cmd.CommandText = "SELECT fetched_at, json FROM samples WHERE fetched_at >= $from ORDER BY fetched_at, id;";
+            cmd.CommandText = "SELECT fetched_at, json FROM samples WHERE fetched_at >= $from AND account = $account ORDER BY fetched_at, id;";
+            cmd.Parameters.AddWithValue("$account", account);
             cmd.Parameters.AddWithValue("$from", Stamp(from));
             using var reader = cmd.ExecuteReader();
             var list = new List<UsageSample>();
@@ -220,21 +231,29 @@ public sealed class UsageStore : IDisposable
         }
     }
 
-    /// The rate-limit pause in force, kept so a restart (an update, the widget board's handover,
+    /// The state keys of an account's pause: the default account keeps the keys it had before accounts.
+    private static (string Until, string Count) HoldKeys(string account) =>
+        account.Length == 0 ? ("hold_until", "hold_count") : ($"hold_until:{account}", $"hold_count:{account}");
+
+    /// The account's rate-limit pause in force, kept so a restart (an update, the widget board's handover,
     /// signing in) never asks Anthropic again before the pause ends or restarts the ladder.
-    public RateLimitHold? Hold()
+    /// Each sign-in token has its own budget, so one account's pause never holds another.
+    public RateLimitHold? Hold(string account = "")
     {
+        var keys = HoldKeys(account);
         lock (_lock)
         {
             using var cmd = _db.CreateCommand();
-            cmd.CommandText = "SELECT key, value FROM state WHERE key IN ('hold_until', 'hold_count');";
+            cmd.CommandText = "SELECT key, value FROM state WHERE key IN ($until, $count);";
+            cmd.Parameters.AddWithValue("$until", keys.Until);
+            cmd.Parameters.AddWithValue("$count", keys.Count);
             using var reader = cmd.ExecuteReader();
             DateTimeOffset? until = null;
             var count = 0;
             while (reader.Read())
             {
                 var value = reader.GetString(1);
-                if (reader.GetString(0) == "hold_until") until = Parse(value);
+                if (reader.GetString(0) == keys.Until) until = Parse(value);
                 else count = int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : 0;
             }
             return until is { } u ? new RateLimitHold(u, count) : null;
@@ -242,15 +261,18 @@ public sealed class UsageStore : IDisposable
     }
 
     /// Saves the pause, or clears it (null) after a good answer.
-    public void SetHold(RateLimitHold? hold)
+    public void SetHold(RateLimitHold? hold, string account = "")
     {
+        var keys = HoldKeys(account);
         lock (_lock)
         {
             using var cmd = _db.CreateCommand();
-            if (hold is null) cmd.CommandText = "DELETE FROM state WHERE key IN ('hold_until', 'hold_count');";
+            cmd.Parameters.AddWithValue("$untilKey", keys.Until);
+            cmd.Parameters.AddWithValue("$countKey", keys.Count);
+            if (hold is null) cmd.CommandText = "DELETE FROM state WHERE key IN ($untilKey, $countKey);";
             else
             {
-                cmd.CommandText = "INSERT OR REPLACE INTO state (key, value) VALUES ('hold_until', $until), ('hold_count', $count);";
+                cmd.CommandText = "INSERT OR REPLACE INTO state (key, value) VALUES ($untilKey, $until), ($countKey, $count);";
                 cmd.Parameters.AddWithValue("$until", Stamp(hold.Until));
                 cmd.Parameters.AddWithValue("$count", hold.Count.ToString(CultureInfo.InvariantCulture));
             }

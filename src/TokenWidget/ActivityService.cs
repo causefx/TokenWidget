@@ -25,15 +25,16 @@ public sealed class ActivityService
         _ui = ui;
     }
 
-    /// APP_CLAUDE_PROJECTS, or the test store's seeded folder, or Claude Code's own projects folder.
-    public static string? Folder
+    /// APP_CLAUDE_PROJECTS, or the test store's seeded folder, or Claude Code's own projects folder of
+    /// every account: Activity is all of Claude Code on this PC, whichever account it signed in with.
+    public static IReadOnlyList<string> Folders
     {
         get
         {
             var custom = Environment.GetEnvironmentVariable("APP_CLAUDE_PROJECTS");
-            if (!string.IsNullOrWhiteSpace(custom)) return custom;
-            if (AppPaths.IsOverridden) return AppPaths.IsTestStore ? SeedProjectsFolder : null;
-            return TranscriptScanner.ProjectsFolder(ClaudeCredentialsFile.ConfigFolder());
+            if (!string.IsNullOrWhiteSpace(custom)) return [custom];
+            if (AppPaths.IsOverridden) return AppPaths.IsTestStore ? [SeedProjectsFolder] : [];
+            return [.. App.Model.Accounts.Select(a => a.Account.ProjectsFolder)];
         }
     }
 
@@ -62,16 +63,15 @@ public sealed class ActivityService
             _ui.TryEnqueue(() => _model.IsScanningActivity = true);
             var report = await Task.Run(() =>
             {
-                var folder = Folder;
                 var started = DateTime.UtcNow;
                 var added = 0;
-                try
+                foreach (var folder in Folders)
                 {
-                    if (folder is not null) added = TranscriptScanner.Scan(folder, _store);
-                }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-                {
-                    AgentLog.Line($"ACTIVITY scan failed: {e.Message}");
+                    try { added += TranscriptScanner.Scan(folder, _store); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        AgentLog.Line($"ACTIVITY scan of {folder} failed: {e.Message}");
+                    }
                 }
                 var now = DateTimeOffset.Now;
                 var events = _store.TokenEventsSince(now - UsageStore.ActivityRetention);

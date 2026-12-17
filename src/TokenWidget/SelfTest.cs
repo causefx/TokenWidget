@@ -113,6 +113,8 @@ public static partial class SelfTest
         var empty = WidgetCards.Build(UsageState.Empty with { Error = UsageErrorKind.NoCredentials }, CardSize.Medium, DateTimeOffset.Now);
         Check("a widget with no sign-in says how to sign in", empty.Contains("/login"));
 
+        await CheckAccountsAsync(window, model);
+
         // The taskbar: the numbers it shows, the tray icon drawn from them, and a label that fits.
         var items = TaskbarArt.Items(model.Summary);
         Check("the taskbar shows session and week", items.Select(i => $"{i.Caption} {i.Value}").SequenceEqual(["Session 42%", "Week 45%"]),
@@ -337,7 +339,7 @@ public static partial class SelfTest
         await Task.Delay(500);
         var activity = model.Activity;
         Check("a test run reads the seeded session logs, not the real ones",
-            ActivityService.Folder == ActivityService.SeedProjectsFolder && ActivityService.Folder.StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase));
+            ActivityService.Folders is [var seeded] && seeded == ActivityService.SeedProjectsFolder && seeded.StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase));
         Check("each answer counts once though the log writes it twice", activity?.Answers == SeedData.SeededAnswers && SeedData.SeededAnswers > 0,
             $"{activity?.Answers} of {SeedData.SeededAnswers}");
         Check("two sessions are running, the web app's the longest",
@@ -541,7 +543,7 @@ public static partial class SelfTest
             $"preview {plainWidth} -> {preview.Width}");
         {
             var hookSwitch = Find<ToggleSwitch>(window.RootElement).First(s => s.Name == "ApprovalHookSwitch");
-            var settingsFile = AppPaths.ClaudeSettings!;
+            var settingsFile = AppPaths.ClaudeSettings[0];
             File.WriteAllText(settingsFile, "{\n  \"model\": \"opus\"\n}\n");
             hookSwitch.IsOn = true;
             await Task.Delay(200);
@@ -579,6 +581,76 @@ public static partial class SelfTest
     [System.Runtime.InteropServices.LibraryImport("user32.dll")]
     [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
     private static partial bool DestroyIcon(nint icon);
+
+    /// A second Claude Code account (a folder next to the test store, never a real one): added from
+    /// Settings > Accounts, kept apart in the store, picked on the Usage page, followed by the tray and
+    /// the widget, renamed, and removed again.
+    private static async Task CheckAccountsAsync(MainWindow window, AppModel model)
+    {
+        var accountBar = Find<SelectorBar>(window.RootElement).First(b => b.Name == "AccountBar");
+        Check("one account shows no account picker", !model.HasSeveralAccounts && accountBar.Visibility == Visibility.Collapsed);
+
+        var folder = Path.Combine(AppPaths.Store + ".accounts", ".claude_selftest");
+        Directory.CreateDirectory(folder);
+        var now = DateTimeOffset.UtcNow;
+        model.Store.Add(new Core.UsageSample(now.AddMinutes(-1), SeedData.Json("max-models", now)), "selftest");
+        Check("each account keeps its own answers in the store",
+            model.Store.Latest("selftest") is { } theirs && UsageSummary.From(UsageParser.Parse(theirs.Json)).TrayLine() == "Session 72% · Week 46%"
+            && model.Store.Latest() is { } ours && UsageSummary.From(UsageParser.Parse(ours.Json)).TrayLine() == "Session 42% · Week 45%");
+
+        window.Show("settings-accounts");
+        await Task.Delay(300);
+        var pane = Find<AccountsSettingsPage>(window.RootElement).FirstOrDefault();
+        pane?.Add(folder);
+        await Task.Delay(300);
+        var info = pane is null ? null : Find<InfoBar>(pane).FirstOrDefault(b => b.Name == "AddInfo");
+        var work = model.Accounts.FirstOrDefault(a => a.Account.Id == "selftest");
+        Check("Settings > Accounts adds a Claude Code folder, named after it, and says it has no sign-in yet",
+            work is { Name: "Selftest" } && info is { IsOpen: true, Severity: InfoBarSeverity.Warning } && info.Message.Contains("CLAUDE_CONFIG_DIR", StringComparison.Ordinal),
+            $"{work?.Name}, {info?.Title}");
+        var cards = pane is null ? [] : Find<CommunityToolkit.WinUI.Controls.SettingsExpander>(pane).ToList();
+        Check("Settings > Accounts lists every account with its numbers", cards.Count == 2
+            && cards[1].Description is string d && d.Contains("Session 72%", StringComparison.Ordinal), string.Join(" | ", cards.Select(c => c.Description)));
+        pane?.Add(folder);
+        Check("a folder is added only once", model.Accounts.Count == 2 && info is { Title: "Already added" });
+        Check("the new account shows its own answer", work?.State.Summary?.TrayLine() == "Session 72% · Week 46%", work?.State.Summary?.TrayLine() ?? "none");
+
+        window.Show(SidebarPage.Usage.Id());
+        await Task.Delay(300);
+        var items = accountBar.Items.ToList();
+        Check("several accounts show a picker on the Usage page, the shown one selected",
+            accountBar.Visibility == Visibility.Visible && items.Count == 2 && items[0].IsSelected
+            && items[0].Text == $"{model.Accounts[0].Name} · 45%" && items[1].Text == "Selftest · 72%",
+            string.Join(", ", items.Select(i => i.Text)));
+        var menu = App.TrayMenu();
+        Check("the tray menu lists every account with its numbers, the shown one checked",
+            menu.Count > 2 && menu[0].Checked && !menu[1].Checked && menu[1].Label == "Selftest: Session 72% · Week 46%" && menu[1].Enabled,
+            string.Join(" | ", menu.Take(3).Select(m => $"{m.Label}{(m.Checked ? " ✓" : "")}")));
+
+        items[1].IsSelected = true;
+        await Task.Delay(300);
+        var texts = Find<TextBlock>(window.RootElement).Select(t => t.Text).ToList();
+        Check("picking an account shows its numbers and remembers it",
+            ReferenceEquals(model.Selected, work) && model.Summary?.TrayLine() == "Session 72% · Week 46%" && texts.Contains("72%")
+            && Prefs.Current.SelectedAccount == "selftest", model.Summary?.TrayLine() ?? "none");
+        Check("the widget names the account it shows",
+            WidgetCards.Build(model.State, CardSize.Medium, DateTimeOffset.Now, model.Selected.Name).Contains("Claude: Selftest", StringComparison.Ordinal));
+        Check("the tray menu moves its check to the picked account", App.TrayMenu() is [{ Checked: false }, { Checked: true }, ..]);
+
+        model.RenameAccount("selftest", "Client");
+        await Task.Delay(200);
+        Check("renaming an account renames it on the Usage page and saves it",
+            accountBar.Items[1].Text == "Client · 72%" && Prefs.Current.Accounts?.Any(a => a.Id == "selftest" && a.Name == "Client") == true, accountBar.Items[1].Text);
+
+        model.RemoveAccount("selftest");
+        await Task.Delay(300);
+        Check("removing the shown account goes back to the first one and hides the picker",
+            model.Accounts.Count == 1 && model.Selected.Account.IsDefault && model.Summary?.TrayLine() == "Session 42% · Week 45%"
+            && accountBar.Visibility == Visibility.Collapsed && Prefs.Current.RemovedAccountFolders?.Contains(folder) == true);
+        model.RemoveAccount(ClaudeAccount.DefaultId);
+        Check("the default account can't be removed", model.Accounts.Count == 1);
+        Directory.Delete(AppPaths.Store + ".accounts", true);
+    }
 
     private static void Check(string name, bool ok, string detail = "")
     {
