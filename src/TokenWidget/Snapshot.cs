@@ -60,6 +60,22 @@ public static class Snapshot
                     }
                     pageScroller.ChangeView(null, 0, null, true);
                     await Task.Delay(200);
+
+                    // And in a narrow window, where the tiles go two by two and the charts stack.
+                    var size = window.AppWindow.Size;
+                    var scale = window.RootElement.XamlRoot?.RasterizationScale ?? 1;
+                    window.AppWindow.Resize(new((int)(900 * scale), size.Height));
+                    await Task.Delay(800);
+                    await CaptureAsync(window, Path.Combine(dir, $"{page}-narrow-{mode}.png"));
+                    if (SelfTest.Find<Microsoft.UI.Xaml.Controls.Grid>(window.RootElement).FirstOrDefault(g => g.Name == "ChartsGrid") is { } charts)
+                    {
+                        charts.StartBringIntoView(new Microsoft.UI.Xaml.BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0 });
+                        await Task.Delay(400);
+                        await CaptureAsync(window, Path.Combine(dir, $"{page}-narrow-2-{mode}.png"));
+                    }
+                    window.AppWindow.Resize(size);
+                    pageScroller.ChangeView(null, 0, null, true);
+                    await Task.Delay(400);
                 }
                 if (!expanders.TryGetValue(page, out var open)) continue;
                 var expander = SelfTest.Find<CommunityToolkit.WinUI.Controls.SettingsExpander>(window.RootElement).FirstOrDefault(x => x.Name == open.Name);

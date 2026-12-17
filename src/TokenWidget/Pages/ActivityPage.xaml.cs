@@ -21,8 +21,8 @@ public sealed partial class ActivityPage : Page
         InitializeComponent();
         Model.PropertyChanged += OnModelChanged;
         Loaded += (_, _) => Render();
-        // Four tiles across, two by two below 640 epx; the two charts side by side from 720.
-        TilesGrid.SizeChanged += (_, e) => Arrange(TilesGrid, e.NewSize.Width >= 640 ? 4 : 2);
+        // Four tiles across, two by two below 760 epx (each tile keeps 180 for its words); the two charts side by side from 720.
+        TilesGrid.SizeChanged += (_, e) => Arrange(TilesGrid, e.NewSize.Width >= 760 ? 4 : 2);
         ChartsGrid.SizeChanged += (_, e) => Arrange(ChartsGrid, e.NewSize.Width >= 720 ? 2 : 1);
         Arrange(TilesGrid, 4);
         Arrange(ChartsGrid, 2);
@@ -110,8 +110,14 @@ public sealed partial class ActivityPage : Page
             ? $"{hit.ToString("0%", CultureInfo.CurrentCulture)} of prompt tokens read from the cache"
             : "No prompts today yet";
         AnswersText.Text = r.TodayAnswers.ToString("N0", CultureInfo.CurrentCulture);
-        AnswersNote.Text = r.TodaySessions == 1 ? "In 1 session" : $"In {r.TodaySessions} sessions";
         OutputText.Text = ActivityReport.Tokens(r.TodayOutput);
+        // Before the day's first answer: say so, not "In 0 sessions".
+        if (r.TodayAnswers == 0)
+        {
+            AnswersNote.Text = OutputNote.Text = SavedNote.Text = "No answers yet today";
+            return;
+        }
+        AnswersNote.Text = r.TodaySessions == 1 ? "In 1 session" : $"In {r.TodaySessions} sessions";
         OutputNote.Text = $"{ActivityReport.Tokens(r.TodayInput)} in · {ActivityReport.Tokens(r.TodayCacheWrite)} cache write · {ActivityReport.Tokens(r.TodayCacheRead)} cache read";
     }
 

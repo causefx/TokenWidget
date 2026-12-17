@@ -102,13 +102,20 @@ public sealed partial class ActivityChart : UserControl
             top = labelHeight + Space.Xs;
         }
 
-        var cell = (width - gutter - Gap * (columns - 1)) / columns;
+        // In a narrow window the gaps would eat the cells: close them up to 2 epx before cells go under 8.
+        var gap = Gap;
+        var cell = (width - gutter - gap * (columns - 1)) / columns;
+        if (cell < Space.Sm && gap > 2)
+        {
+            gap = 2;
+            cell = (width - gutter - gap * (columns - 1)) / columns;
+        }
         if (cell <= 0) return;
         // A strip's cells are taller than wide; a year's are square.
         var cellHeight = rows == 1 ? Math.Max(cell, 16) : cell;
-        var gridHeight = rows * cellHeight + (rows - 1) * Gap;
-        double X(int column) => gutter + column * (cell + Gap);
-        double Y(int row) => top + row * (cellHeight + Gap);
+        var gridHeight = rows * cellHeight + (rows - 1) * gap;
+        double X(int column) => gutter + column * (cell + gap);
+        double Y(int row) => top + row * (cellHeight + gap);
 
         for (var i = 0; i < _values.Count; i++)
         {
@@ -137,21 +144,23 @@ public sealed partial class ActivityChart : UserControl
         {
             var first = start.AddDays(c * rows);
             if (c > 0 && first.Month == start.AddDays((c - 1) * rows).Month) continue;
+            // The first column's month only when it has a few columns of its own, not the tail of one.
+            if (c == 0 && start.AddDays(3 * rows).Month != first.Month) continue;
             if (X(c) < room) continue;
             var text = Label(culture.AbbreviatedMonthNames[first.Month - 1]);
             if (X(c) + text.DesiredSize.Width > width) continue;
             Add(text, X(c), 0);
-            room = X(c) + text.DesiredSize.Width + Space.Sm;
+            room = X(c) + text.DesiredSize.Width + Space.Md;
         }
 
         // Less, the five shades, More: under the grid, on the right.
-        var swatch = Math.Min(cell, Space.Md);
+        var swatch = Math.Clamp(cell, Space.Sm, Space.Md);
         var legendTop = top + gridHeight + Space.Md;
         var more = Label("More");
         var less = Label("Less");
         var x = width - more.DesiredSize.Width;
         Add(more, x, legendTop + (swatch - labelHeight) / 2);
-        x -= Space.Sm + 5 * swatch + 4 * Gap;
+        x -= Space.Sm + 5 * swatch + 4 * gap;
         for (var step = 0; step <= 4; step++)
         {
             var rect = new Rectangle
@@ -162,7 +171,7 @@ public sealed partial class ActivityChart : UserControl
                 Opacity = StepOpacity(step),
                 Tag = LegendTag,
             };
-            Add(rect, x + step * (swatch + Gap), legendTop);
+            Add(rect, x + step * (swatch + gap), legendTop);
         }
         Add(less, x - Space.Sm - less.DesiredSize.Width, legendTop + (swatch - labelHeight) / 2);
         Height = Math.Ceiling(legendTop + Math.Max(swatch, labelHeight));
