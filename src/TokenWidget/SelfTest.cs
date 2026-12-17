@@ -208,6 +208,26 @@ public static partial class SelfTest
             var (panic, panicBlue) = (Count(MascotArt.Frame(MascotMood.Panic, panicStill, 96)), Count(MascotArt.Frame(MascotMood.Panic, panicStill, 96, blue)));
             var bellStill = MascotArt.Clip(MascotMood.Approval).Still;
             var (bell, bellBlue) = (Count(MascotArt.Frame(MascotMood.Approval, bellStill, 96)), Count(MascotArt.Frame(MascotMood.Approval, bellStill, 96, blue)));
+            // Any pick stays readable: the body never gets as dark as his eyes nor as light as his bubbles.
+            var original = MascotArt.Frame(MascotMood.Calm, 0, 96)!;
+            var unreadable = new List<string>();
+            foreach (var pick in new uint[] { 0x000000, 0x14213D, 0xFFFFFF, 0xFFFF00 })
+            {
+                var tinted = MascotArt.Frame(MascotMood.Calm, 0, 96, pick)!;
+                float body = 0, eyes = 0;
+                int bodyCount = 0, eyeCount = 0;
+                for (var i = 0; i < original.Length; i++)
+                {
+                    if (original[i] >> 24 < 200) continue;
+                    var (h, s, l) = MascotArt.HslOf(original[i]);
+                    if (l < 0.2f) { eyes += MascotArt.HslOf(tinted[i]).L; eyeCount++; }
+                    else if (s > 0.3f && MascotArt.CoralDistance(h) <= 20) { body += MascotArt.HslOf(tinted[i]).L; bodyCount++; }
+                }
+                body /= Math.Max(1, bodyCount);
+                eyes /= Math.Max(1, eyeCount);
+                if (body - eyes < 0.2f || body > 0.8f) unreadable.Add($"{UsageColors.Hex(pick)}: body {body:0.00}, eyes {eyes:0.00}");
+            }
+            Check("Clawd in black, navy, white or yellow keeps his eyes and bubbles readable", unreadable.Count == 0, string.Join("; ", unreadable));
             Check("Clawd in another color: his body changes, his eyes, the red '!' and the bell stay",
                 calm.Coral > 1000 && calmBlue.Coral < calm.Coral / 50 && calmBlue.Blue > calm.Coral * 9 / 10 && calmBlue.Dark == calm.Dark
                 && panic.Red > 20 && panicBlue.Red == panic.Red && bell.Yellow > 20 && bellBlue.Yellow == bell.Yellow,
@@ -581,6 +601,9 @@ public static partial class SelfTest
         await Task.Delay(300);
         Check("turning Clawd on saves it and puts him in the preview", Prefs.Current.LabelMascot && preview.Width > plainWidth,
             $"preview {plainWidth} -> {preview.Width}");
+        Check("'A Clawd for each account' shows only with several accounts",
+            Find<CommunityToolkit.WinUI.Controls.SettingsCard>(window.RootElement).FirstOrDefault(c => c.Name == "ClawdEachCard")?.Visibility
+                == (model.HasSeveralAccounts ? Visibility.Visible : Visibility.Collapsed));
         {
             var hookSwitch = Find<ToggleSwitch>(window.RootElement).First(s => s.Name == "ApprovalHookSwitch");
             var settingsFile = AppPaths.ClaudeSettings[0];
@@ -654,6 +677,25 @@ public static partial class SelfTest
             && cards[1].Description is string d && d.Contains("Session 72%", StringComparison.Ordinal), string.Join(" | ", cards.Select(c => c.Description)));
         pane?.Add(folder);
         Check("a folder is added only once", model.Accounts.Count == 2 && info is { Title: "Already added" });
+        if (cards.Count == 2)
+        {
+            cards[1].IsExpanded = true;
+            await Task.Delay(400);
+        }
+        var clawdButton = pane is null ? null : Find<Button>(pane).FirstOrDefault(b => b.Name == "ClawdColorButton-selftest");
+        var clawdPicker = false;
+        if (clawdButton is not null)
+        {
+            new Microsoft.UI.Xaml.Automation.Peers.ButtonAutomationPeer(clawdButton).Invoke();
+            for (var i = 0; i < 40 && ColorFlyout.Open is null; i++) await Task.Delay(50);
+            await Task.Delay(200);
+            clawdPicker = (ColorFlyout.Open?.Content as StackPanel)?.Children.OfType<Button>().Any(b => b.Name == "PickFromScreenButton") == true;
+            ColorFlyout.Open?.Hide();
+            await Task.Delay(300);
+        }
+        Check("each account's Clawd color opens the picker with 'Pick from screen', and closing it unchanged keeps the default",
+            clawdButton?.Content is Image { Source: not null } && clawdPicker && ClawdColors.Picked("selftest") is null,
+            $"button {clawdButton is not null}, picker {clawdPicker}");
         Check("the new account shows its own answer", work?.State.Summary?.TrayLine() == "Session 72% · Week 46%", work?.State.Summary?.TrayLine() ?? "none");
 
         window.Show(SidebarPage.Usage.Id());
@@ -718,6 +760,52 @@ public static partial class SelfTest
         await App.Activity.RebuildAsync();
         window.Show(SidebarPage.Usage.Id());
         await Task.Delay(300);
+
+        // With several accounts, Settings > Taskbar offers a Clawd for each account.
+        {
+            window.Show("settings-taskbar");
+            await Task.Delay(300);
+            Find<CommunityToolkit.WinUI.Controls.SettingsExpander>(window.RootElement).First(x => x.Name == "LabelExpander").IsExpanded = true;
+            await Task.Delay(300);
+            var mascotSwitch = Find<ToggleSwitch>(window.RootElement).First(s => s.Name == "LabelMascotSwitch");
+            var eachSwitch = Find<ToggleSwitch>(window.RootElement).First(s => s.Name == "ClawdEachSwitch");
+            var eachCard = Find<CommunityToolkit.WinUI.Controls.SettingsCard>(window.RootElement).First(c => c.Name == "ClawdEachCard");
+            var preview = Find<Image>(window.RootElement).First(i => i.Name == "PreviewFlatImage");
+            var wasMascot = mascotSwitch.IsOn;
+            mascotSwitch.IsOn = true;
+            await Task.Delay(300);
+            var oneWidth = preview.Width;
+            eachSwitch.IsOn = true;
+            await Task.Delay(300);
+            Check("with several accounts, 'A Clawd for each account' saves and puts two Clawds in the preview",
+                eachCard.Visibility == Visibility.Visible && eachCard.IsEnabled && Prefs.Current.LabelMascotEach && preview.Width > oneWidth,
+                $"preview {oneWidth} -> {preview.Width}");
+            eachSwitch.IsOn = false;
+            mascotSwitch.IsOn = wasMascot;
+            await Task.Delay(200);
+            window.Show(SidebarPage.Usage.Id());
+            await Task.Delay(300);
+        }
+
+        // Clawd's watch tells each account's Claude Code apart: each account's state from its own logs.
+        {
+            var was = (Prefs.Current.TaskbarLabel, Prefs.Current.LabelMascot);
+            (Prefs.Current.TaskbarLabel, Prefs.Current.LabelMascot) = (true, true);
+            // The other account's logs were written just now: an hour old, they are a finished day's work.
+            foreach (var log in Directory.EnumerateFiles(Path.Combine(folder, "projects"), "*.jsonl", SearchOption.AllDirectories))
+                File.SetLastWriteTimeUtc(log, DateTime.UtcNow.AddHours(-1));
+            new ClaudeWatch(model, window.DispatcherQueue).Check();
+            await Task.Delay(300);
+            var at = DateTimeOffset.Now;
+            var mine = new SessionWatch(ActivityService.SeedProjectsFolder, AppPaths.Asking).Check(at);
+            var other = new SessionWatch(Path.Combine(folder, "projects"), AppPaths.Asking).Check(at);
+            var states = model.ClaudeCodeByAccount;
+            Check("Clawd's watch reads each account's Claude Code sessions on their own",
+                states is not null && states.GetValueOrDefault(ClaudeAccount.DefaultId) == mine && states.GetValueOrDefault("selftest") == other
+                && mine != other && model.ClaudeCode == (mine > other ? mine : other),
+                $"default {states?.GetValueOrDefault(ClaudeAccount.DefaultId)} ({mine}), selftest {states?.GetValueOrDefault("selftest")} ({other}), merged {model.ClaudeCode}");
+            (Prefs.Current.TaskbarLabel, Prefs.Current.LabelMascot) = was;
+        }
 
         // A Clawd for each account: each in his own account's mood (its numbers, its Claude Code
         // sessions) and color; one Clawd wears the shown account's color.

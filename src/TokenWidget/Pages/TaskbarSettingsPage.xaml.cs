@@ -110,7 +110,7 @@ public sealed partial class TaskbarSettingsPage : Page
         var accounts = App.Model.Accounts.Count;
         ClawdEachCard.Visibility = accounts > 1 ? Visibility.Visible : Visibility.Collapsed;
         ClawdEachCard.IsEnabled = LabelMascotSwitch.IsOn;
-        ClawdEachCard.Description = "Two Clawds side by side" + (accounts > 2 ? " (your first two accounts, always with the shown one)" : "")
+        ClawdEachCard.Description = "Two Clawds side by side" + (accounts > 2 ? " (the shown account's and your first other account's)" : "")
             + ", each with his account's numbers, Claude Code sessions and color. Pick the colors in Settings › Accounts.";
     }
 

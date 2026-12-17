@@ -28,7 +28,8 @@ public sealed class ClaudeWatch(AppModel model, DispatcherQueue ui)
         });
     }
 
-    private void Check()
+    /// One look at every account's sessions. Internal for the self-test.
+    internal void Check()
     {
         var state = ClaudeCodeState.Idle;
         var byAccount = new Dictionary<string, ClaudeCodeState>();

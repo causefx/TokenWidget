@@ -196,13 +196,12 @@ public partial class AppModel : ObservableObject
     }
 
     /// The accounts with a Clawd of their own on the taskbar label: with "one for each account" on and
-    /// several accounts, the first two, always counting the shown one; otherwise the shown one alone.
+    /// several accounts, the first other account and then the shown one, whose Clawd stands next to its
+    /// numbers; otherwise the shown one alone.
     public IReadOnlyList<AccountUsage> ClawdAccounts()
     {
         if (!Prefs.Current.LabelMascotEach || Accounts.Count < 2) return [Selected];
-        var two = Accounts.Take(2).ToList();
-        if (!two.Contains(Selected)) two[1] = Selected;
-        return two;
+        return [Accounts.First(a => !ReferenceEquals(a, Selected)), Selected];
     }
 
     /// The accounts at launch: the default folder (CLAUDE_CONFIG_DIR or %USERPROFILE%\.claude), the ones

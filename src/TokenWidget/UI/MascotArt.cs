@@ -56,6 +56,9 @@ internal static class MascotArt
     /// Clawd's coral, the color the sheets draw his body in (hue, saturation, lightness).
     private const float BodyHue = 22, BodySaturation = 0.6f, BodyLightness = 0.6f;
 
+    /// The lightness range a picked color's body is held to (his coral is 0.6).
+    private const float MinLightness = 0.36f, MaxLightness = 0.72f;
+
     /// Gives Clawd's body the color's hue and saturation, in place, keeping each pixel's shading.
     /// Only pieces that are mostly coral change: his body with its arms, legs and motion streaks. A piece
     /// apart from him that is partly pure red or yellow (the "!" has a coral rim inside its outline) is a
@@ -64,6 +67,9 @@ internal static class MascotArt
     internal static void Recolor(uint[] pixels, int width, int height, uint color)
     {
         var (th, ts, tl) = Hsl((color >> 16) & 0xFF, (color >> 8) & 0xFF, color & 0xFF);
+        // Black, navy or white would hide his near-black eyes or blend into his white bubbles: the body
+        // keeps a lightness the eyes and the props stand out from, whatever color is picked.
+        tl = Math.Clamp(tl, MinLightness, MaxLightness);
         var weight = new float[pixels.Length];
         var strong = new bool[pixels.Length];
         for (var i = 0; i < pixels.Length; i++)
