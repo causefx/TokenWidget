@@ -109,6 +109,7 @@ public static class Snapshot
                 WriteTaskbarSheet(model, dark, Path.Combine(dir, $"taskbar-{(dark ? "dark" : "light")}.png"));
                 WriteStyleSheet(model, dark, Path.Combine(dir, $"taskbar-styles-{(dark ? "dark" : "light")}.png"));
                 WriteMascotSheet(model, dark, Path.Combine(dir, $"taskbar-mascot-{(dark ? "dark" : "light")}.png"));
+                WriteClawdColorSheet(dark, Path.Combine(dir, $"taskbar-clawd-colors-{(dark ? "dark" : "light")}.png"));
             }
         }
         if (only is null || only.Any(o => o.StartsWith("settings", StringComparison.Ordinal)))
@@ -197,8 +198,13 @@ public static class Snapshot
             LabelLook.Default with { TextScale = 0.9f, Style = LabelStyle.Minimal, Plate = true },
             LabelLook.Default with { Mascot = true },
             LabelLook.Default with { Mascot = true, Style = LabelStyle.Compact, Plate = true },
+            LabelLook.Default with { Mascot = true, Mascots = 2 },
+            LabelLook.Default with { Mascot = true, Mascots = 2, Style = LabelStyle.Compact, Plate = true },
         ]).ToList();
-        const int rowHeight = 190;
+        // Two Clawds: the default account's coral one and the next account's blue one.
+        IReadOnlyList<MascotPose> Poses(LabelLook look) => look.ClawdCount < 2 ? [] :
+            [new MascotPose(MascotMood.Calm, MascotArt.Clip(MascotMood.Calm).Still), new MascotPose(MascotMood.Working, MascotArt.Clip(MascotMood.Working).Still, ClawdColors.Others[0])];
+        const int rowHeight = 250;
         using var sheet = new PixelCanvas(760, looks.Count * rowHeight + 16);
         sheet.Clear(dark ? 0xFF2B2B2Bu : 0xFFF9F9F9u);
         var y = 16;
@@ -210,7 +216,7 @@ public static class Snapshot
             {
                 var thickness = 48 * scale;
                 sheet.FillRoundRect(x, y, 240, thickness, 0, bar);
-                using var label = TaskbarArt.Label(items, palette, vertical: false, scale, thickness, hover: false, look);
+                using var label = TaskbarArt.Label(items, palette, vertical: false, scale, thickness, hover: false, look, Poses(look));
                 Blit(sheet, label, x + 240 - 8 - label.Width, y + (int)(thickness - label.Height) / 2);
                 x += 256;
             }
@@ -219,7 +225,7 @@ public static class Snapshot
             {
                 var thickness = 48 * scale;
                 sheet.FillRoundRect(x, y, thickness, rowHeight - 16, 0, bar);
-                using var label = TaskbarArt.Label(items, palette, vertical: true, scale, thickness, hover: false, look);
+                using var label = TaskbarArt.Label(items, palette, vertical: true, scale, thickness, hover: false, look, Poses(look));
                 Blit(sheet, label, x + (int)(thickness - label.Width) / 2, y + rowHeight - 16 - 8 - label.Height);
                 x += (int)thickness + 24;
             }
@@ -265,6 +271,31 @@ public static class Snapshot
             using (var side = TaskbarArt.Label(items, palette, vertical: true, 1, 48, hover: false, look, new MascotPose(mood, clip.Still)))
                 Blit(sheet, side, x + (48 - side.Width) / 2, y + rowHeight - 16 - 8 - side.Height);
             y += rowHeight;
+        }
+        File.WriteAllBytes(path, Widgets.BarImage.Png(sheet.ToRgba(), sheet.Width, sheet.Height));
+        AgentLog.Line($"SNAPSHOT {path}");
+    }
+
+    /// Clawd recolored (ClawdColors): every frame of every mood's loop in the second account's blue, two
+    /// rows a mood, so a piece of him left coral or a prop turned blue shows on any frame, not only the still.
+    private static void WriteClawdColorSheet(bool dark, string path)
+    {
+        const int height = 64, perRow = 24;
+        var width = MascotArt.WidthFor(height);
+        var moods = Enum.GetValues<MascotMood>();
+        using var sheet = new PixelCanvas(16 + perRow * (width + 4), 16 + moods.Length * 2 * (height + 4));
+        sheet.Clear(dark ? 0xFF1C1C1Cu : 0xFFEEEEEEu);
+        sheet.Flush();
+        var y = 16;
+        foreach (var mood in moods)
+        {
+            var frames = MascotArt.Clip(mood).Frames;
+            for (var f = 0; f < frames; f++)
+            {
+                if (MascotArt.Frame(mood, f, height, ClawdColors.Others[0]) is not { } frame) continue;
+                sheet.Blend(frame, width, height, 16 + f % perRow * (width + 4), y + f / perRow * (height + 4));
+            }
+            y += 2 * (height + 4);
         }
         File.WriteAllBytes(path, Widgets.BarImage.Png(sheet.ToRgba(), sheet.Width, sheet.Height));
         AgentLog.Line($"SNAPSHOT {path}");

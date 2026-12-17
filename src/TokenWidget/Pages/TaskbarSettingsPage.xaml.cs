@@ -23,8 +23,10 @@ public sealed partial class TaskbarSettingsPage : Page
         Fill(LabelSizeBox, LabelSizes, Prefs.Current.LabelSize);
         LabelPlateSwitch.IsOn = Prefs.Current.LabelPlate;
         LabelMascotSwitch.IsOn = Prefs.Current.LabelMascot;
+        ClawdEachSwitch.IsOn = Prefs.Current.LabelMascotEach;
         ApprovalHookSwitch.IsOn = ApprovalHookSetup.IsOn;
         ApprovalHookCard.IsEnabled = LabelMascotSwitch.IsOn;
+        ShowClawdEach();
         Loaded += (_, _) => DrawLabelPreview();
         ActualThemeChanged += (_, _) => DrawLabelPreview();
         App.Model.PropertyChanged += OnModelForPreview;
@@ -88,7 +90,9 @@ public sealed partial class TaskbarSettingsPage : Page
         prefs.LabelSize = Chosen(LabelSizeBox, prefs.LabelSize);
         prefs.LabelPlate = LabelPlateSwitch.IsOn;
         prefs.LabelMascot = LabelMascotSwitch.IsOn;
+        prefs.LabelMascotEach = ClawdEachSwitch.IsOn;
         ApprovalHookCard.IsEnabled = LabelMascotSwitch.IsOn;
+        ShowClawdEach();
         if (!AppPaths.IsOverridden) prefs.Save();
         App.UpdateTaskbar();
         DrawLabelPreview();
@@ -96,7 +100,18 @@ public sealed partial class TaskbarSettingsPage : Page
 
     private void OnModelForPreview(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(AppModel.State)) DrawLabelPreview();
+        if (e.PropertyName is nameof(AppModel.State) or nameof(AppModel.Selected)) DrawLabelPreview();
+        if (e.PropertyName is nameof(AppModel.Accounts)) ShowClawdEach();
+    }
+
+    /// "A Clawd for each account" only means something with several accounts, and with Clawd on.
+    private void ShowClawdEach()
+    {
+        var accounts = App.Model.Accounts.Count;
+        ClawdEachCard.Visibility = accounts > 1 ? Visibility.Visible : Visibility.Collapsed;
+        ClawdEachCard.IsEnabled = LabelMascotSwitch.IsOn;
+        ClawdEachCard.Description = "Two Clawds side by side" + (accounts > 2 ? " (your first two accounts, always with the shown one)" : "")
+            + ", each with his account's numbers, Claude Code sessions and color. Pick the colors in Settings › Accounts.";
     }
 
     /// The label drawn by the same code as the real one, on the taskbar's own color (not the app's):
@@ -112,14 +127,16 @@ public sealed partial class TaskbarSettingsPage : Page
         var taskbar = new SolidColorBrush(UsageColors.ToColor(palette.Dark ? UsageColors.TaskbarDark : UsageColors.TaskbarLight));
         PreviewFlat.Background = taskbar;
         PreviewSide.Background = taskbar;
-        // Clawd holds the pose of his mood right now.
-        var mood = App.MoodOf(App.Model);
-        var pose = new MascotPose(mood, MascotArt.Clip(mood).Still);
-        using (var flat = TaskbarArt.Label(items, palette, vertical: false, scale, 48 * scale, hover: false, look, pose)) Show(PreviewFlatImage, flat, scale);
-        using (var side = TaskbarArt.Label(items, palette, vertical: true, scale, 48 * scale, hover: false, look, pose)) Show(PreviewSideImage, side, scale);
+        // Each Clawd holds the pose of his mood right now, in his account's color.
+        var clawds = App.Clawds(look);
+        look = look with { Mascots = Math.Max(1, clawds.Count) };
+        IReadOnlyList<MascotPose> poses = [.. clawds.Select(c => new MascotPose(c.Mood, MascotArt.Clip(c.Mood).Still, c.Tint))];
+        using (var flat = TaskbarArt.Label(items, palette, vertical: false, scale, 48 * scale, hover: false, look, poses)) Show(PreviewFlatImage, flat, scale);
+        using (var side = TaskbarArt.Label(items, palette, vertical: true, scale, 48 * scale, hover: false, look, poses)) Show(PreviewSideImage, side, scale);
     }
 
-    private static void Show(Image image, PixelCanvas art, float scale)
+    /// Pixels drawn at the screen's scale into an Image, at their size in epx.
+    internal static void Show(Image image, PixelCanvas art, float scale)
     {
         var bitmap = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage();
         using var stream = new Windows.Storage.Streams.InMemoryRandomAccessStream();

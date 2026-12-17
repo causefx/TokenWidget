@@ -51,7 +51,7 @@
                     Margin="0,16,0,0"
                     Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     Style="{StaticResource CaptionTextBlockStyle}"
-                    Text="Read only: TokenWidget never changes or refreshes a sign-in. Each account asks Anthropic on its own, so one being paused never holds another. Activity counts every account's sessions."
+                    Text="Read only: TokenWidget never changes or refreshes a sign-in. Each account asks Anthropic on its own, so one being paused never holds another. Activity shows each account's Claude Code sessions, or every account's together."
                     TextWrapping="Wrap"
                     ui:GridProbe.Area="page"
                     ui:GridProbe.Name="note" />

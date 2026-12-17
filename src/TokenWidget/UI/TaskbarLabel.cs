@@ -14,11 +14,12 @@ namespace TokenWidget.UI;
 ///
 /// With Clawd on, his frames play on a second timer: each tick lays the next frame over the label
 /// drawn last and hands it to the window, nothing more. Between loops the timer waits out the rest;
-/// while the label is hidden, or with Windows' animation effects off, it stops.
+/// while the label is hidden, or with Windows' animation effects off, it stops. With a Clawd per
+/// account, each has his own player (his own mood and rests) and the timer wakes for whichever is due.
 internal sealed unsafe partial class TaskbarLabel : IDisposable
 {
-    /// Mood: Clawd's mood, or null without him.
-    public sealed record Content(IReadOnlyList<TaskbarItem> Items, TaskbarPalette Palette, LabelLook Look, MascotMood? Mood = null);
+    /// Clawds: each Clawd's mood and color, in order (Look.ClawdCount of them), or empty without him.
+    public sealed record Content(IReadOnlyList<TaskbarItem> Items, TaskbarPalette Palette, LabelLook Look, IReadOnlyList<ClawdShown>? Clawds = null);
 
     private static TaskbarLabel? _live;           // one label per process; the window procedure finds it here
     private readonly Thread _thread;
@@ -28,8 +29,8 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
     private bool _hover, _shown;
     private (int X, int Y, int W, int H, object? Key) _last;
     private PixelCanvas? _art;
-    private MascotSlot? _slot;
-    private MascotPlayer? _player;
+    private IReadOnlyList<MascotSlot> _slots = [];
+    private readonly List<(MascotPlayer Player, uint? Tint, long Due)> _players = [];
     private bool _animating;
     private nint _dibDc, _dibBitmap, _dibOld;
     private uint* _dibBits;
@@ -144,7 +145,7 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
     {
         var content = Volatile.Read(ref _content);
         var taskbar = FindWindowW("Shell_TrayWnd", null);
-        if (content is null || content.Items.Count == 0 && content.Mood is null || taskbar == 0 || FullScreenAppRunning()) { Hide(hwnd); return; }
+        if (content is null || content.Items.Count == 0 && content.Clawds is not { Count: > 0 } || taskbar == 0 || FullScreenAppRunning()) { Hide(hwnd); return; }
 
         // Explorer restarted: a new taskbar window. Own that one instead.
         if (taskbar != _owner)
@@ -176,7 +177,7 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
         if (_art is null || force || !Equals(_last.Key, key))
         {
             _art?.Dispose();
-            _art = TaskbarArt.Label(content.Items, content.Palette, vertical, scale, thickness, _hover, content.Look, out _slot);
+            _art = TaskbarArt.Label(content.Items, content.Palette, vertical, scale, thickness, _hover, content.Look, out _slots);
         }
         var gap = (int)MathF.Round(8 * scale);
         int w = _art.Width, h = _art.Height;
@@ -193,7 +194,7 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
 
         var wasShown = _shown;
         _shown = true;
-        Mascot(hwnd, content.Mood);
+        Mascot(hwnd, content.Clawds ?? []);
         if (!force && wasShown && _last.X == x && _last.Y == y && _last.W == w && _last.H == h && Equals(_last.Key, key)) return;
         _last = (x, y, w, h, key);
         Present(hwnd);
@@ -209,34 +210,58 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
         _hover = false;
     }
 
-    /// Follows Clawd's mood: starts his loops, hands a new mood to the player, or stops him. Cheap
-    /// when nothing changed, so Place calls it every time.
-    private void Mascot(nint hwnd, MascotMood? mood)
+    /// Follows each Clawd's mood: starts his loops, hands a new mood to his player, or stops them all.
+    /// Cheap when nothing changed, so Place calls it every time.
+    private void Mascot(nint hwnd, IReadOnlyList<ClawdShown> clawds)
     {
-        if (mood is not { } wanted || _slot is null || !MascotArt.Available)
+        var count = Math.Min(clawds.Count, _slots.Count);
+        if (count == 0 || !MascotArt.Available)
         {
             StopAnimation(hwnd);
-            _player = null;
+            _players.Clear();
             return;
         }
-        var fresh = _player is null;
-        _player ??= new MascotPlayer(MascotArt.Clip, MascotArt.Fps);
-        var changed = fresh || _player.Target != wanted;
-        _player.Set(wanted);
+        if (_players.Count > count) _players.RemoveRange(count, _players.Count - count);
+        var now = Environment.TickCount64;
+        var changed = false;
+        for (var i = 0; i < count; i++)
+        {
+            var wanted = clawds[i];
+            var fresh = i == _players.Count;
+            if (fresh) _players.Add((new MascotPlayer(MascotArt.Clip, MascotArt.Fps), wanted.Tint, now));
+            var (player, tint, due) = _players[i];
+            // A new Clawd or a new mood plays at once, cutting his rest short, as one Clawd always did.
+            if (fresh || player.Target != wanted.Mood || tint != wanted.Tint) { changed = true; due = now; }
+            player.Set(wanted.Mood);
+            _players[i] = (player, wanted.Tint, due);
+        }
         if (!AnimationsOn())
         {
-            if (changed || _animating) { _player.Freeze(); StopAnimation(hwnd); }
+            if (changed || _animating)
+            {
+                foreach (var (player, _, _) in _players) player.Freeze();
+                StopAnimation(hwnd);
+            }
             return;
         }
+        if (!_animating)
+            for (var i = 0; i < _players.Count; i++) _players[i] = _players[i] with { Due = now };
         if (changed || !_animating) StartAnimation(hwnd, TimeSpan.FromSeconds(1.0 / MascotArt.Fps));
     }
 
+    /// One tick: every Clawd whose time has come moves a frame; the timer then waits for the next one due.
     private void Animate(nint hwnd)
     {
-        if (_player is null || !_shown || _art is null) { StopAnimation(hwnd); return; }
-        var wait = _player.Advance();
+        if (_players.Count == 0 || !_shown || _art is null) { StopAnimation(hwnd); return; }
+        var now = Environment.TickCount64;
+        for (var i = 0; i < _players.Count; i++)
+        {
+            var (player, tint, due) = _players[i];
+            if (due > now + 5) continue;
+            _players[i] = (player, tint, now + (long)player.Advance().TotalMilliseconds);
+        }
         Present(hwnd);
-        StartAnimation(hwnd, wait);
+        StartAnimation(hwnd, TimeSpan.FromMilliseconds(Math.Max(1, _players.Min(p => p.Due) - now)));
     }
 
     private void StartAnimation(nint hwnd, TimeSpan wait)
@@ -265,8 +290,13 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
         if (_art is not { } art) return;
         EnsureDib(art.Width, art.Height);
         Buffer.MemoryCopy(art.Pixels, _dibBits, art.Width * art.Height * 4, art.Width * art.Height * 4);
-        if (_player is not null && _slot is { } at && MascotArt.Frame(_player.Shown, _player.Frame, at.Height) is { } frame)
-            PixelCanvas.Blend(_dibBits, art.Width, art.Height, frame, at.Width, at.Height, at.X, at.Y);
+        for (var i = 0; i < _players.Count && i < _slots.Count; i++)
+        {
+            var (player, tint, _) = _players[i];
+            var at = _slots[i];
+            if (MascotArt.Frame(player.Shown, player.Frame, at.Height, tint) is { } frame)
+                PixelCanvas.Blend(_dibBits, art.Width, art.Height, frame, at.Width, at.Height, at.X, at.Y);
+        }
         var screen = Win32.GetDC(0);
         try
         {

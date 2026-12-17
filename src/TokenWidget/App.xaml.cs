@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using TokenWidget.Core;
+using TokenWidget.Core.Activity;
 using TokenWidget.Core.Usage;
 using TokenWidget.UI;
 using TokenWidget.Widgets;
@@ -31,7 +32,7 @@ public partial class App : Application
 
     private static TrayIcon? _tray, _weekTray;
     private static TaskbarLabel? _label;
-    private static MascotMood? _labelMood;
+    private static IReadOnlyList<ClawdShown> _labelClawds = [];
     private static bool _quitting;
 
     public App()
@@ -154,8 +155,10 @@ public partial class App : Application
         {
             if (e.PropertyName is nameof(AppModel.State) or nameof(AppModel.Now) or nameof(AppModel.Selected)) UpdateTray();
             if (e.PropertyName is nameof(AppModel.State)) UpdateTaskbar();
-            // Clawd follows Claude Code: working, your turn, waiting for approval.
-            else if (e.PropertyName is nameof(AppModel.ClaudeCode) or nameof(AppModel.Now) && _labelMood is { } shown && MoodOf(Model) != shown) UpdateTaskbar();
+            // Clawd follows Claude Code (working, your turn, waiting for approval) and, with one per
+            // account, the other account's numbers and color too.
+            else if (e.PropertyName is nameof(AppModel.ClaudeCode) or nameof(AppModel.ClaudeCodeByAccount) or nameof(AppModel.Now) or nameof(AppModel.Accounts)
+                && _labelClawds.Count > 0 && !Clawds(LabelLook.Current).SequenceEqual(_labelClawds)) UpdateTaskbar();
         };
     }
 
@@ -206,23 +209,37 @@ public partial class App : Application
         }
         _tray.SetIcon(Glyph(Model.Summary?.Session));
         _weekTray?.SetIcon(Glyph(Model.Summary?.Weekly));
-        // Kept even with the label off, so a clock tick only redraws when Clawd's mood really changes.
-        _labelMood = _label is not null && look.Mascot ? MoodOf(Model) : null;
-        _label?.Show(new TaskbarLabel.Content(TaskbarArt.Items(Model.Summary, look), palette, look, _labelMood));
+        // Kept even with the label off, so a clock tick only redraws when a Clawd's mood really changes.
+        _labelClawds = _label is not null ? Clawds(look) : [];
+        _label?.Show(new TaskbarLabel.Content(TaskbarArt.Items(Model.Summary, look), palette, look with { Mascots = _labelClawds.Count }, _labelClawds));
+    }
+
+    /// Each Clawd on the label, in order: the shown account's alone, or with "one for each account"
+    /// two accounts' (AppModel.ClawdAccounts), each in his account's mood and color. Empty without Clawd.
+    internal static IReadOnlyList<ClawdShown> Clawds(LabelLook look)
+    {
+        if (!look.Mascot) return [];
+        var accounts = Model.ClawdAccounts();
+        // One Clawd shows Claude Code at work on any account (as before accounts); one per account, his own.
+        if (accounts.Count == 1) return [new ClawdShown(MoodOf(Model), ClawdColors.Of(Model, Model.Selected))];
+        return [.. accounts.Select(a => new ClawdShown(MoodOf(Model, a, Model.ClaudeCodeOf(a)), ClawdColors.Of(Model, a)))];
     }
 
     /// Clawd's mood from what the app knows now: whether it can tell the usage at all, the fullest
     /// limit, the worst severity with the levels in Settings, and what Claude Code is doing (ClaudeWatch).
-    public static MascotMood MoodOf(AppModel model)
+    public static MascotMood MoodOf(AppModel model) => MoodOf(model, model.Selected, model.ClaudeCode);
+
+    /// One account's Clawd: its numbers, with what Claude Code is doing (claude).
+    public static MascotMood MoodOf(AppModel model, AccountUsage account, ClaudeCodeState claude)
     {
-        var state = model.State;
-        var summary = model.Summary;
+        var state = account.State;
+        var summary = state.Summary;
         var lost = state.Error is UsageErrorKind.NoCredentials or UsageErrorKind.TokenExpired
-            || state.Error is not null and not UsageErrorKind.RateLimited && (summary is null || state.IsStale(model.Now, model.Poller.Interval));
+            || state.Error is not null and not UsageErrorKind.RateLimited && (summary is null || state.IsStale(model.Now, account.Poller.Interval));
         var main = summary?.Main ?? [];
         var worst = main.Select(UsageColors.Of).DefaultIfEmpty(Severity.Normal).Max();
         var fullest = main.Select(m => m.Fill).DefaultIfEmpty(0).Max();
-        return MascotRules.Mood(lost, fullest, worst, model.ClaudeCode);
+        return MascotRules.Mood(lost, fullest, worst, claude);
     }
 
     /// "Claude · Session 42% · Week 18%" and, on a second line, when the session resets.

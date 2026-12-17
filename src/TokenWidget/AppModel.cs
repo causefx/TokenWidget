@@ -173,9 +173,36 @@ public partial class AppModel : ObservableObject
 
     private void SaveAccounts()
     {
-        Prefs.Current.Accounts = [.. Accounts.Select(a => new AccountPrefs { Id = a.Account.Id, Name = a.Name, Folder = a.Account.IsDefault ? null : a.Account.Folder })];
+        var colors = (Prefs.Current.Accounts ?? []).Where(p => p.MascotColor is not null).ToDictionary(p => p.Id, p => p.MascotColor);
+        Prefs.Current.Accounts = [.. Accounts.Select(a => new AccountPrefs
+        {
+            Id = a.Account.Id, Name = a.Name, Folder = a.Account.IsDefault ? null : a.Account.Folder,
+            MascotColor = colors.GetValueOrDefault(a.Account.Id),
+        })];
         Prefs.Current.Save();
         OnPropertyChanged(nameof(Accounts));
+    }
+
+    /// Clawd's color for an account ("#RRGGBB"), or null for its default.
+    public void SetMascotColor(string id, string? hex)
+    {
+        if (Accounts.All(a => a.Account.Id != id)) return;
+        SaveAccounts();
+        var entry = Prefs.Current.Accounts!.First(p => p.Id == id);
+        if (entry.MascotColor == hex) return;
+        entry.MascotColor = hex;
+        Prefs.Current.Save();
+        OnPropertyChanged(nameof(Accounts));
+    }
+
+    /// The accounts with a Clawd of their own on the taskbar label: with "one for each account" on and
+    /// several accounts, the first two, always counting the shown one; otherwise the shown one alone.
+    public IReadOnlyList<AccountUsage> ClawdAccounts()
+    {
+        if (!Prefs.Current.LabelMascotEach || Accounts.Count < 2) return [Selected];
+        var two = Accounts.Take(2).ToList();
+        if (!two.Contains(Selected)) two[1] = Selected;
+        return two;
     }
 
     /// The accounts at launch: the default folder (CLAUDE_CONFIG_DIR or %USERPROFILE%\.claude), the ones
@@ -237,6 +264,13 @@ public partial class AppModel : ObservableObject
     /// What Claude Code is doing right now (working, your turn, waiting for approval), for Clawd. ClaudeWatch keeps it.
     [ObservableProperty]
     public partial Core.Activity.ClaudeCodeState ClaudeCode { get; set; }
+
+    /// ClaudeCode for each account's own sessions, by account id, for a Clawd per account.
+    [ObservableProperty]
+    public partial IReadOnlyDictionary<string, Core.Activity.ClaudeCodeState>? ClaudeCodeByAccount { get; set; }
+
+    public Core.Activity.ClaudeCodeState ClaudeCodeOf(AccountUsage account) =>
+        ClaudeCodeByAccount?.GetValueOrDefault(account.Account.Id) ?? default;
 
     partial void OnPageChanged(SidebarPage value)
     {

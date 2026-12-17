@@ -46,6 +46,8 @@ public sealed class AccountPrefs
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string? Folder { get; set; }
+    /// Clawd's color for this account ("#RRGGBB"), or null for its default (ClawdColors).
+    public string? MascotColor { get; set; }
 }
 
 /// Small preferences, saved as a JSON file next to the data, so a test run keeps its own copy.
@@ -90,6 +92,8 @@ public sealed class Prefs
     public bool LabelPlate { get; set; }
     /// Clawd, Claude Code's mascot, on the taskbar label, in a mood that follows the usage.
     public bool LabelMascot { get; set; }
+    /// With several accounts: a Clawd for each of two accounts on the label, side by side, not one.
+    public bool LabelMascotEach { get; set; }
     /// The Claude Code accounts (Core/Usage/ClaudeAccount), the default one first. Null until a second one shows up.
     public List<AccountPrefs>? Accounts { get; set; }
     /// The account the window, the tray, the taskbar and the widget show ("" is the default one).

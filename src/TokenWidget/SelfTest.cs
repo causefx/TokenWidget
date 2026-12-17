@@ -144,14 +144,15 @@ public static partial class SelfTest
                 foreach (var scale in new[] { 1f, 1.5f })
                 foreach (var plate in new[] { false, true })
                 foreach (var names in new[] { LabelNames.Full, LabelNames.None })
-                foreach (var mascot in new[] { false, true })
+                foreach (var clawds in new[] { 0, 1, 2 })
                 {
-                    var look = new LabelLook(style, size, LabelShow.Both, names, plate) { Mascot = mascot };
+                    var mascot = clawds > 0;
+                    var look = new LabelLook(style, size, LabelShow.Both, names, plate) { Mascot = mascot, Mascots = Math.Max(1, clawds) };
                     var styled = TaskbarArt.Items(model.Summary, look);
                     using var flatLabel = TaskbarArt.Label(styled, palette, vertical: false, scale, 48 * scale, hover: false, look);
                     using var sideLabel = TaskbarArt.Label(styled, palette, vertical: true, scale, 48 * scale, hover: false, look);
                     if (flatLabel.Height > 44 * scale || sideLabel.Width > 48 * scale)
-                        misfits.Add($"{style} {size} @{scale} {names}{(plate ? " plate" : "")}{(mascot ? " Clawd" : "")}: {flatLabel.Width}x{flatLabel.Height}, {sideLabel.Width}x{sideLabel.Height}");
+                        misfits.Add($"{style} {size} @{scale} {names}{(plate ? " plate" : "")}{(mascot ? $" {clawds} Clawd" : "")}: {flatLabel.Width}x{flatLabel.Height}, {sideLabel.Width}x{sideLabel.Height}");
                 }
         Check("every label style fits the taskbar", misfits.Count == 0, string.Join("; ", misfits));
         var sessionOnly = TaskbarArt.Items(model.Summary, LabelLook.Default with { Show = LabelShow.Session, Names = LabelNames.Short });
@@ -165,7 +166,7 @@ public static partial class SelfTest
         Check("Clawd's sprite sheets load for every mood", MascotArt.Available && clips.All(c => c.Clip.Frames >= 24 && c.Clip.Still < c.Clip.Frames),
             string.Join(", ", clips.Select(c => $"{c.Mood} {c.Clip.Frames}/{c.Clip.Still}")));
         {
-            using var withClawd = TaskbarArt.Label(items, palette, vertical: false, 1, 48, hover: false, LabelLook.Default with { Mascot = true }, out var slot);
+            using var withClawd = TaskbarArt.Label(items, palette, vertical: false, 1, 48, hover: false, LabelLook.Default with { Mascot = true }, out MascotSlot? slot);
             using var without = TaskbarArt.Label(items, palette, vertical: false, 1, 48, hover: false);
             var frame = slot is { } at ? MascotArt.Frame(MascotMood.Panic, MascotArt.Clip(MascotMood.Panic).Still, at.Height) : null;
             var ink = frame?.Count(p => p >> 24 > 200) ?? 0;
@@ -173,6 +174,44 @@ public static partial class SelfTest
                 slot is { X: >= 0, Y: >= 0 } s && s.X + s.Width <= withClawd.Width && s.Y + s.Height <= withClawd.Height
                 && withClawd.Height == without.Height && withClawd.Width > without.Width && ink > 100,
                 $"{slot} in {withClawd.Width}x{withClawd.Height}, {ink} pixels of ink");
+        }
+        {
+            var two = LabelLook.Default with { Mascot = true, Mascots = 2 };
+            using var flatTwo = TaskbarArt.Label(items, palette, vertical: false, 1, 48, hover: false, two, out IReadOnlyList<MascotSlot> flatSlots);
+            using var sideTwo = TaskbarArt.Label(items, palette, vertical: true, 1, 48, hover: false, two, out IReadOnlyList<MascotSlot> sideSlots);
+            using var one = TaskbarArt.Label(items, palette, vertical: false, 1, 48, hover: false, LabelLook.Default with { Mascot = true });
+            Check("two Clawds stand side by side on a bottom taskbar and stack on a side one, the label no taller",
+                flatSlots is [var left, var right] && right.X >= left.X + left.Width && right.Y == left.Y && flatTwo.Height == one.Height && flatTwo.Width > one.Width
+                && sideSlots is [var t, var u] && u.Y >= t.Y + t.Height && sideTwo.Width <= 48,
+                $"{string.Join(" ", flatSlots)} | {string.Join(" ", sideSlots)}");
+        }
+        {
+            // Recolored: his coral body takes the color; the eyes, the red "!" and the bell keep theirs.
+            static (int Coral, int Blue, int Red, int Yellow, int Dark) Count(uint[]? frame)
+            {
+                int coral = 0, blue = 0, red = 0, yellow = 0, dark = 0;
+                foreach (var p in frame ?? [])
+                {
+                    if (p >> 24 < 200) continue;
+                    var (h, s, l) = MascotArt.HslOf(p);
+                    if (l < 0.2f) dark++;
+                    else if (s > 0.85f && (h < 8 || h > 352)) red++;
+                    else if (s > 0.85f && h is > 40 and < 60) yellow++;
+                    else if (s > 0.3f && MascotArt.CoralDistance(h) <= 20) coral++;
+                    else if (s > 0.3f && h is > 200 and < 230) blue++;
+                }
+                return (coral, blue, red, yellow, dark);
+            }
+            var blue = ClawdColors.Others[0];
+            var (calm, calmBlue) = (Count(MascotArt.Frame(MascotMood.Calm, 0, 96)), Count(MascotArt.Frame(MascotMood.Calm, 0, 96, blue)));
+            var panicStill = MascotArt.Clip(MascotMood.Panic).Still;
+            var (panic, panicBlue) = (Count(MascotArt.Frame(MascotMood.Panic, panicStill, 96)), Count(MascotArt.Frame(MascotMood.Panic, panicStill, 96, blue)));
+            var bellStill = MascotArt.Clip(MascotMood.Approval).Still;
+            var (bell, bellBlue) = (Count(MascotArt.Frame(MascotMood.Approval, bellStill, 96)), Count(MascotArt.Frame(MascotMood.Approval, bellStill, 96, blue)));
+            Check("Clawd in another color: his body changes, his eyes, the red '!' and the bell stay",
+                calm.Coral > 1000 && calmBlue.Coral < calm.Coral / 50 && calmBlue.Blue > calm.Coral * 9 / 10 && calmBlue.Dark == calm.Dark
+                && panic.Red > 20 && panicBlue.Red == panic.Red && bell.Yellow > 20 && bellBlue.Yellow == bell.Yellow,
+                $"calm {calm} -> {calmBlue}; panic {panic} -> {panicBlue}; bell {bell} -> {bellBlue}");
         }
         Check("Clawd's mood follows the usage", App.MoodOf(model) is MascotMood.Calm or MascotMood.Working
             && MascotRules.Mood(false, 100, Severity.Critical, ClaudeCodeState.Working) == MascotMood.Sleeping
@@ -680,10 +719,34 @@ public static partial class SelfTest
         window.Show(SidebarPage.Usage.Id());
         await Task.Delay(300);
 
+        // A Clawd for each account: each in his own account's mood (its numbers, its Claude Code
+        // sessions) and color; one Clawd wears the shown account's color.
+        {
+            var look = LabelLook.Default with { Mascot = true };
+            var wasEach = Prefs.Current.LabelMascotEach;
+            var wasStates = model.ClaudeCodeByAccount;
+            Check("one Clawd wears the shown account's color", App.Clawds(look) is [{ Tint: var tint }] && tint == ClawdColors.Others[0]);
+            Prefs.Current.LabelMascotEach = true;
+            model.ClaudeCodeByAccount = new Dictionary<string, ClaudeCodeState> { [ClaudeAccount.DefaultId] = ClaudeCodeState.Working, ["selftest"] = ClaudeCodeState.Idle };
+            var both = App.Clawds(look);
+            Check("a Clawd for each account shows each account's own mood and color",
+                both is [var mine, var other] && mine.Tint is null && other.Tint == ClawdColors.Others[0]
+                && mine.Mood == App.MoodOf(model, model.Accounts[0], ClaudeCodeState.Working) && other.Mood == App.MoodOf(model, work!, ClaudeCodeState.Idle)
+                && mine.Mood != other.Mood, string.Join(", ", both));
+            model.SetMascotColor("selftest", "#3FB97A");
+            Check("a picked Clawd color reaches his Clawd and is saved",
+                App.Clawds(look) is [_, { Tint: 0x3FB97A }] && Prefs.Current.Accounts?.Any(a => a.Id == "selftest" && a.MascotColor == "#3FB97A") == true);
+            Prefs.Current.LabelMascotEach = wasEach;
+            model.ClaudeCodeByAccount = wasStates;
+        }
+
         model.RenameAccount("selftest", "Client");
         await Task.Delay(200);
         Check("renaming an account renames it on the Usage page and saves it",
             accountBar.Items[1].Text == "Client · 72%" && Prefs.Current.Accounts?.Any(a => a.Id == "selftest" && a.Name == "Client") == true, accountBar.Items[1].Text);
+        Check("renaming keeps the Clawd color picked", ClawdColors.Picked("selftest") == 0x3FB97A);
+        model.SetMascotColor("selftest", null);
+        Check("resetting the Clawd color goes back to the account's default", ClawdColors.Of(model, work!) == ClawdColors.Others[0] && ClawdColors.Picked("selftest") is null);
 
         model.RemoveAccount("selftest");
         await Task.Delay(300);

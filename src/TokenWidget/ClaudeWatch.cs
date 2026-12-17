@@ -13,6 +13,7 @@ public sealed class ClaudeWatch(AppModel model, DispatcherQueue ui)
     /// One watch per account's logs; Claude Code may run on several accounts at once.
     private readonly Dictionary<string, SessionWatch> _watches = new(StringComparer.OrdinalIgnoreCase);
     private ClaudeCodeState _last;
+    private Dictionary<string, ClaudeCodeState> _lastByAccount = [];
 
     public void Start()
     {
@@ -30,21 +31,30 @@ public sealed class ClaudeWatch(AppModel model, DispatcherQueue ui)
     private void Check()
     {
         var state = ClaudeCodeState.Idle;
+        var byAccount = new Dictionary<string, ClaudeCodeState>();
         if (Prefs.Current.TaskbarLabel && Prefs.Current.LabelMascot)
         {
-            // The most pressing state across accounts wins, as it does across sessions.
+            // The most pressing state wins, across sessions and, for one Clawd, across accounts: he
+            // shows Claude Code at work whichever account it runs on. A Clawd per account shows his own.
             var now = DateTimeOffset.Now;
-            // Every account's logs: Clawd shows Claude Code at work, whichever account it runs on.
             // AppModel.Accounts is replaced whole, so reading it here is safe.
-            foreach (var (folder, _) in ActivityService.Folders)
+            foreach (var (folder, account) in ActivityService.Folders)
             {
                 if (!_watches.TryGetValue(folder, out var watch)) _watches[folder] = watch = new SessionWatch(folder, AppPaths.Asking);
                 var found = watch.Check(now);
                 if (found > state) state = found;
+                if (found > byAccount.GetValueOrDefault(account)) byAccount[account] = found;
+                else byAccount.TryAdd(account, found);
             }
         }
         if (state != _last) AgentLog.Line($"CLAUDE {_last} -> {state}");
         _last = state;
-        ui.TryEnqueue(() => { if (model.ClaudeCode != state) model.ClaudeCode = state; });
+        var changed = byAccount.Count != _lastByAccount.Count || byAccount.Any(p => _lastByAccount.GetValueOrDefault(p.Key) != p.Value);
+        if (changed) _lastByAccount = byAccount;
+        ui.TryEnqueue(() =>
+        {
+            if (changed) model.ClaudeCodeByAccount = byAccount;
+            if (model.ClaudeCode != state) model.ClaudeCode = state;
+        });
     }
 }

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using TokenWidget.Core.Usage;
+using TokenWidget.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -17,6 +18,8 @@ public sealed partial class AccountsSettingsPage : Page
     /// so typing a name never loses its box to a refresh.
     private string _built = "";
     private readonly Dictionary<string, SettingsExpander> _cards = [];
+    /// Each account's Clawd color button: his picture, the Reset button, and the color drawn last.
+    private readonly Dictionary<string, (Image Picture, Button Reset, uint? Drawn)> _clawds = [];
 
     public AccountsSettingsPage()
     {
@@ -44,6 +47,7 @@ public sealed partial class AccountsSettingsPage : Page
             _built = key;
             AccountList.Children.Clear();
             _cards.Clear();
+            _clawds.Clear();
             foreach (var account in Model.Accounts) AccountList.Children.Add(_cards[account.Account.Id] = Card(account));
         }
         foreach (var account in Model.Accounts)
@@ -51,7 +55,19 @@ public sealed partial class AccountsSettingsPage : Page
             if (!_cards.TryGetValue(account.Account.Id, out var card)) continue;
             card.Header = account.Name;
             card.Description = Describe(account);
+            if (_clawds.TryGetValue(account.Account.Id, out var clawd)) ShowClawd(account, clawd.Picture, clawd.Reset, clawd.Drawn);
         }
+    }
+
+    /// Draws the account's Clawd in his color when it changed, and offers Reset only for a picked one.
+    private void ShowClawd(AccountUsage account, Image picture, Button reset, uint? drawn)
+    {
+        var id = account.Account.Id;
+        var tint = ClawdColors.Of(Model, account);
+        reset.Visibility = ClawdColors.Picked(id) is null ? Visibility.Collapsed : Visibility.Visible;
+        if (_clawds.ContainsKey(id) && drawn == tint && picture.Source is not null) return;
+        ClawdPicture.Show(picture, tint, Space.Lg, (float)(XamlRoot?.RasterizationScale ?? 1));
+        _clawds[id] = (picture, reset, tint);
     }
 
     /// "Team plan · Session 42% · Week 18%", or what is wrong with the sign-in.
@@ -104,6 +120,28 @@ public sealed partial class AccountsSettingsPage : Page
         name.KeyDown += (_, e) => { if (e.Key == Windows.System.VirtualKey.Enter) { Rename(); e.Handled = true; } };
         card.Items.Add(new SettingsCard { Header = "Name", Description = "Shown in the tray menu, on the Usage page and in the widget.", Content = name });
 
+        // Clawd's color: the picker starts on the color he has now (his own coral without one).
+        var picture = new Image { Stretch = Microsoft.UI.Xaml.Media.Stretch.None };
+        var pick = new Button { Content = picture, Name = $"ClawdColorButton-{(account.Account.IsDefault ? "default" : id)}" };
+        AutomationProperties.SetName(pick, $"Clawd's color for {account.Name}");
+        ToolTipService.SetToolTip(pick, "Pick Clawd's color");
+        var reset = new Button { Content = "Reset" };
+        AutomationProperties.SetName(reset, $"Reset Clawd's color for {account.Name}");
+        ToolTipService.SetToolTip(reset, account.Account.IsDefault ? "Back to Clawd's own color" : "Back to this account's default color");
+        pick.Click += (_, _) => ColorFlyout.Show(pick, ClawdColors.Of(Model, account) ?? ClawdColors.Coral, picked => SetClawdColor(id, UsageColors.Hex(picked)));
+        reset.Click += (_, _) => { SetClawdColor(id, null); pick.Focus(FocusState.Programmatic); };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Space.Sm };
+        buttons.Children.Add(reset);
+        buttons.Children.Add(pick);
+        card.Items.Add(new SettingsCard
+        {
+            Header = "Clawd's color",
+            Description = "Clawd wears it on the taskbar for this account, so you can tell whose numbers he shows.",
+            Content = buttons,
+        });
+        _clawds[id] = (picture, reset, null);
+        picture.Loaded += (_, _) => ShowClawd(account, picture, reset, null);
+
         var open = new Button { Content = "Open folder" };
         open.Click += (_, _) =>
         {
@@ -130,6 +168,13 @@ public sealed partial class AccountsSettingsPage : Page
             });
         }
         return card;
+    }
+
+    /// A "#RRGGBB" color for the account's Clawd, or null for its default; the taskbar follows.
+    internal void SetClawdColor(string id, string? hex)
+    {
+        Model.SetMascotColor(id, hex);
+        App.UpdateTaskbar();
     }
 
     private async void OnAdd(object sender, RoutedEventArgs e)
