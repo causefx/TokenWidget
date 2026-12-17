@@ -47,11 +47,12 @@ public static class Snapshot
                 window.DrawGridOverlay();
                 await Task.Delay(100);
                 await CaptureAsync(window, Path.Combine(dir, $"{page}-{mode}.png"));
-                // The Activity page runs past the window: two more captures, a window lower each time.
+                // The Activity page runs past the window: more captures, a window lower each time, to its end.
                 if (page == SidebarPage.Activity.Id()
                     && SelfTest.Find<Microsoft.UI.Xaml.Controls.ScrollViewer>(window.RootElement).FirstOrDefault(s => s.ScrollableHeight > 0) is { } pageScroller)
                 {
-                    for (var part = 2; part <= 3; part++)
+                    var parts = Math.Min(6, 1 + (int)Math.Ceiling(pageScroller.ScrollableHeight / (pageScroller.ViewportHeight * 0.9)));
+                    for (var part = 2; part <= parts; part++)
                     {
                         pageScroller.ChangeView(null, Math.Floor(pageScroller.ViewportHeight * (part - 1) * 0.9), null, true);
                         await Task.Delay(400);

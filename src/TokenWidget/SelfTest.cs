@@ -310,8 +310,23 @@ public static partial class SelfTest
         Check("today's projects rank by cost", activity?.TodayProjects is { Count: 3 } p && p[0].Cost >= p[1].Cost && p[1].Cost >= p[2].Cost);
         var yearChart = Find<ActivityChart>(window.RootElement).FirstOrDefault(c => c.Name == "YearChart");
         var days = activity?.Year.Count(v => v is not null) ?? -1;
-        Check("the year chart has a cell for every day up to today", yearChart is not null && Find<Microsoft.UI.Xaml.Shapes.Rectangle>(yearChart).Count() == days,
-            $"{(yearChart is null ? 0 : Find<Microsoft.UI.Xaml.Shapes.Rectangle>(yearChart).Count())} cells, {days} days");
+        var cells = yearChart is null ? 0 : Find<Microsoft.UI.Xaml.Shapes.Rectangle>(yearChart).Count(r => r.Tag as string != ActivityChart.LegendTag);
+        Check("the year chart has a cell for every day up to today", cells == days, $"{cells} cells, {days} days");
+        var yearLabels = yearChart is null ? [] : Find<TextBlock>(yearChart).Select(t => t.Text).ToList();
+        var months = System.Globalization.CultureInfo.CurrentCulture.DateTimeFormat.AbbreviatedMonthNames;
+        Check("the year chart names its months and weekdays, with a Less / More legend",
+            yearLabels.Count(t => months.Contains(t)) >= 10 && yearLabels.Contains("Less") && yearLabels.Contains("More")
+            && yearChart is not null && Find<Microsoft.UI.Xaml.Shapes.Rectangle>(yearChart).Count(r => r.Tag as string == ActivityChart.LegendTag) == 5,
+            string.Join(" ", yearLabels));
+        var streak = activity?.Streak;
+        var streakText = Find<TextBlock>(window.RootElement).FirstOrDefault(x => x.Name == "StreakText")?.Text ?? "";
+        Check("Activity shows the streak of days with answers", streak is { Current: > 0 } && streakText.Contains($"{streak.Current} days", StringComparison.Ordinal), streakText);
+        var answersText = Find<TextBlock>(window.RootElement).FirstOrDefault(x => x.Name == "AnswersText")?.Text;
+        Check("Activity counts today's answers", activity is { TodayAnswers: > 0 } && answersText == activity.TodayAnswers.ToString("N0", System.Globalization.CultureInfo.CurrentCulture), answersText ?? "none");
+        var costBars = Find<Grid>(window.RootElement).Count(g => g.Name == "CostBar");
+        Check("each priced model today has a cost bar", activity is not null && costBars == activity.TodayModels.Count(m => m.Cost > 0), $"{costBars} bars");
+        var limits = Find<LimitStat>(window.RootElement).Where(l => l.Visibility == Visibility.Visible).ToList();
+        Check("Activity shows the session and weekly limits in short", model.Summary?.Session is null || limits.Count == 2, $"{limits.Count}");
         Check("Activity has tips and the week in a line", activity?.Tips.Count > 0 && activity.WeekStory?.Contains("this week", StringComparison.Ordinal) == true);
 
         // Settings sits under the pages with one pane per group, not in the footer.

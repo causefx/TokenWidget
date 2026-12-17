@@ -34,4 +34,7 @@
     <GridLength x:Key="BarColumnWidth">240</GridLength>
     <GridLength x:Key="PercentColumnWidth">56</GridLength>
     <x:Double x:Key="EmptyTextMaxWidth">360</x:Double>
+
+    <!-- Activity page: the height of the bar charts. -->
+    <x:Double x:Key="ChartHeight">96</x:Double>
 </ResourceDictionary>

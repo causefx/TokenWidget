@@ -1,6 +1,8 @@
+using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Shapes;
+using TokenWidget.UI;
 
 namespace TokenWidget.Controls;
 
@@ -27,6 +29,13 @@ public sealed partial class ActivityChart : UserControl
     /// Space between bars or cells, in epx.
     public double Gap { get; set; } = 2;
 
+    /// The first cell's day. Set on the year (Rows 7) to name the months above the columns, every
+    /// other weekday beside the rows, and draw the Less / More legend under them.
+    public DateOnly? Start { get; set; }
+
+    /// Legend squares and the legend's own tag, so a count of day cells can leave them out.
+    public const string LegendTag = "legend";
+
     public void Show(IEnumerable<double> values) => Show(values.Select(v => (double?)v));
 
     public void Show(IEnumerable<double?> values)
@@ -38,6 +47,9 @@ public sealed partial class ActivityChart : UserControl
     /// The shade step a cell takes: 0 empty, then 1 to 4 by its share of the largest value.
     public static int Step(double value, double max) =>
         value <= 0 || max <= 0 ? 0 : Math.Clamp((int)Math.Ceiling(4 * value / max), 1, 4);
+
+    /// A step's opacity over the usage color: 0.4, 0.6, 0.8, then full, so each step reads apart.
+    public static double StepOpacity(int step) => step <= 0 ? 1 : 0.2 + 0.2 * Math.Min(step, 4);
 
     private void Draw()
     {
@@ -71,11 +83,33 @@ public sealed partial class ActivityChart : UserControl
     {
         var rows = Math.Max(1, Rows);
         var columns = (int)Math.Ceiling(_values.Count / (double)rows);
-        var cell = (width - Gap * (columns - 1)) / columns;
+        var labelled = Start is not null && rows == 7;
+        var culture = CultureInfo.CurrentCulture.DateTimeFormat;
+
+        // The year: weekday names in a gutter on the left, month names in a band on top.
+        var dayLabels = new List<(int Row, TextBlock Text)>();
+        double gutter = 0, top = 0, labelHeight = 0;
+        if (labelled)
+        {
+            foreach (var row in new[] { 1, 3, 5 })
+            {
+                var text = Label(culture.AbbreviatedDayNames[(int)Start!.Value.AddDays(row).DayOfWeek]);
+                dayLabels.Add((row, text));
+                gutter = Math.Max(gutter, text.DesiredSize.Width);
+                labelHeight = text.DesiredSize.Height;
+            }
+            gutter = Math.Ceiling(gutter / Space.Xs) * Space.Xs + Space.Sm;
+            top = labelHeight + Space.Xs;
+        }
+
+        var cell = (width - gutter - Gap * (columns - 1)) / columns;
         if (cell <= 0) return;
         // A strip's cells are taller than wide; a year's are square.
         var cellHeight = rows == 1 ? Math.Max(cell, 16) : cell;
-        Height = rows * cellHeight + (rows - 1) * Gap;
+        var gridHeight = rows * cellHeight + (rows - 1) * Gap;
+        double X(int column) => gutter + column * (cell + Gap);
+        double Y(int row) => top + row * (cellHeight + Gap);
+
         for (var i = 0; i < _values.Count; i++)
         {
             if (_values[i] is not { } value) continue;
@@ -85,10 +119,60 @@ public sealed partial class ActivityChart : UserControl
                 Style = Look(step == 0 ? "EmptyCellStyle" : "CellStyle"),
                 Width = cell,
                 Height = cellHeight,
-                Opacity = step == 0 ? 1 : 0.25 + 0.25 * step,
+                Opacity = StepOpacity(step),
             };
-            Add(rect, i / rows * (cell + Gap), i % rows * (cellHeight + Gap));
+            Add(rect, X(i / rows), Y(i % rows));
         }
+        if (!labelled)
+        {
+            Height = gridHeight;
+            return;
+        }
+
+        foreach (var (row, text) in dayLabels) Add(text, 0, Y(row) + (cellHeight - labelHeight) / 2);
+        // A month's name over the first column that starts in it, unless it would run into the last name.
+        var start = Start!.Value;
+        double room = 0;
+        for (var c = 0; c < columns; c++)
+        {
+            var first = start.AddDays(c * rows);
+            if (c > 0 && first.Month == start.AddDays((c - 1) * rows).Month) continue;
+            if (X(c) < room) continue;
+            var text = Label(culture.AbbreviatedMonthNames[first.Month - 1]);
+            if (X(c) + text.DesiredSize.Width > width) continue;
+            Add(text, X(c), 0);
+            room = X(c) + text.DesiredSize.Width + Space.Sm;
+        }
+
+        // Less, the five shades, More: under the grid, on the right.
+        var swatch = Math.Min(cell, Space.Md);
+        var legendTop = top + gridHeight + Space.Md;
+        var more = Label("More");
+        var less = Label("Less");
+        var x = width - more.DesiredSize.Width;
+        Add(more, x, legendTop + (swatch - labelHeight) / 2);
+        x -= Space.Sm + 5 * swatch + 4 * Gap;
+        for (var step = 0; step <= 4; step++)
+        {
+            var rect = new Rectangle
+            {
+                Style = Look(step == 0 ? "EmptyCellStyle" : "CellStyle"),
+                Width = swatch,
+                Height = swatch,
+                Opacity = StepOpacity(step),
+                Tag = LegendTag,
+            };
+            Add(rect, x + step * (swatch + Gap), legendTop);
+        }
+        Add(less, x - Space.Sm - less.DesiredSize.Width, legendTop + (swatch - labelHeight) / 2);
+        Height = Math.Ceiling(legendTop + Math.Max(swatch, labelHeight));
+    }
+
+    private TextBlock Label(string text)
+    {
+        var block = new TextBlock { Text = text, Style = Look("LabelStyle") };
+        block.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+        return block;
     }
 
     private Style Look(string key) => (Style)Resources[key];

@@ -216,6 +216,32 @@ public class ActivityReportTests
         Assert.StartsWith("2 sessions in 2 projects this week, all on Opus 5.5.", r.WeekStory);
     }
 
+    [Fact]
+    public void TodayCountsAnswersAndSessions()
+    {
+        var events = new[]
+        {
+            E("a", Now.AddHours(-1)),
+            E("b", Now.AddHours(-2)),
+            E("c", Now.AddHours(-3), session: "s2"),
+            E("d", Now.AddDays(-1), session: "s3"),   // yesterday
+        };
+        var r = ActivityReport.Build(events, Now, Zone, DayOfWeek.Sunday);
+        Assert.Equal((3, 2), (r.TodayAnswers, r.TodaySessions));
+    }
+
+    [Theory]
+    [InlineData(new double[] { 1, 1, 0, 1, 1, 1 }, 3, 3, 5)]      // ends today
+    [InlineData(new double[] { 1, 1, 1, 0, 1, 1, 0 }, 2, 3, 5)]   // today has nothing yet: the run to yesterday still counts
+    [InlineData(new double[] { 1, 1, 0, 0 }, 0, 2, 2)]            // broken yesterday
+    [InlineData(new double[] { 0, 0 }, 0, 0, 0)]
+    public void StreaksCountDaysInARow(double[] days, int current, int longest, int active)
+    {
+        // Days still to come (null) follow today, as in the year chart.
+        var year = days.Select(d => (double?)d).Concat([null, null]).ToArray();
+        Assert.Equal(new DayStreak(current, longest, active), DayStreak.Of(year));
+    }
+
     [Theory]
     [InlineData(860, "860")]
     [InlineData(2_100, "2.1K")]

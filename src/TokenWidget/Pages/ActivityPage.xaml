@@ -26,6 +26,28 @@
         <Style x:Key="SecondaryCaptionStyle" BasedOn="{StaticResource CaptionTextBlockStyle}" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
         </Style>
+        <!-- A card that pads its own content: the tiles and the charts. -->
+        <Style x:Key="TileStyle" BasedOn="{StaticResource ListCardStyle}" TargetType="Border">
+            <Setter Property="Padding" Value="{StaticResource CardPadding}" />
+        </Style>
+        <Style x:Key="TileLabelStyle" BasedOn="{StaticResource BodyTextBlockStyle}" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+        <Style x:Key="TileValueStyle" BasedOn="{StaticResource SubtitleTextBlockStyle}" TargetType="TextBlock">
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+        <!-- A model's cost bar: the parts in the Activity color, a step lighter each, on its track. -->
+        <Style x:Key="PartStyle" TargetType="Rectangle">
+            <Setter Property="Fill" Value="{ThemeResource ActivityBarBrush}" />
+            <Setter Property="RadiusX" Value="2" />
+            <Setter Property="RadiusY" Value="2" />
+        </Style>
+        <Style x:Key="PartTrackStyle" TargetType="Rectangle">
+            <Setter Property="Fill" Value="{ThemeResource ActivityTrackBrush}" />
+            <Setter Property="RadiusX" Value="4" />
+            <Setter Property="RadiusY" Value="4" />
+        </Style>
         <Style x:Key="TipIconStyle" TargetType="FontIcon">
             <Setter Property="Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}" />
         </Style>
@@ -98,72 +120,189 @@
                 </StackPanel>
 
                 <StackPanel x:Name="Dashboard" Visibility="Collapsed">
-                    <!-- Plan limits with Claude Code's spend beside them: bars for the window, cells for longer. -->
-                    <StackPanel x:Name="SessionGroup">
-                        <TextBlock
-                            x:Name="SessionHeader"
-                            Margin="0,0,0,8"
-                            Style="{StaticResource BodyStrongTextBlockStyle}"
-                            Text="Session"
-                            ui:GridProbe.Area="page"
-                            ui:GridProbe.Name="session" />
-                        <Border Style="{StaticResource ListCardStyle}" ui:GridProbe.Area="page" ui:GridProbe.Name="session-card">
-                            <StackPanel>
-                                <controls:MetricRow x:Name="SessionRow" />
-                                <StackPanel Padding="16,0,16,16" Spacing="{StaticResource SpaceSm}">
-                                    <TextBlock x:Name="SessionPace" Style="{StaticResource SecondaryCaptionStyle}" />
-                                    <controls:ActivityChart x:Name="HourChart" Height="{StaticResource SpaceSection}" />
-                                    <TextBlock Style="{StaticResource SecondaryCaptionStyle}" Text="Claude Code, last 5 hours" />
-                                </StackPanel>
+                    <!-- The plan limits in short: the Usage page has them in full. -->
+                    <Border
+                        x:Name="LimitsCard"
+                        Style="{StaticResource ListCardStyle}"
+                        ui:GridProbe.Area="page"
+                        ui:GridProbe.Name="limits-card">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition x:Name="SessionColumn" Width="*" />
+                                <ColumnDefinition x:Name="LimitsDividerColumn" Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="SessionLimitBox" Padding="{StaticResource CardPadding}">
+                                <controls:LimitStat x:Name="SessionLimit" />
+                            </Border>
+                            <Border x:Name="LimitsDivider" Grid.Column="1" Width="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                            <Border Grid.Column="2" Padding="{StaticResource CardPadding}">
+                                <controls:LimitStat x:Name="WeekLimit" />
+                            </Border>
+                        </Grid>
+                    </Border>
+
+                    <!-- Today in four numbers: four tiles across, two by two in a narrow window. -->
+                    <TextBlock
+                        x:Name="TodayHeader"
+                        Margin="{StaticResource GroupHeaderMargin}"
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        Text="Today"
+                        ui:GridProbe.Area="page"
+                        ui:GridProbe.Name="today" />
+                    <Grid
+                        x:Name="TilesGrid"
+                        ColumnSpacing="{StaticResource SpaceMd}"
+                        RowSpacing="{StaticResource SpaceMd}"
+                        ui:GridProbe.Area="page"
+                        ui:GridProbe.Name="tiles">
+                        <Border Style="{StaticResource TileStyle}">
+                            <StackPanel Spacing="{StaticResource SpaceXs}">
+                                <TextBlock Style="{StaticResource TileLabelStyle}" Text="Cost" />
+                                <TextBlock x:Name="CostText" Style="{StaticResource TileValueStyle}" />
+                                <TextBlock x:Name="CostNote" Style="{StaticResource SecondaryCaptionStyle}" TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
-                    </StackPanel>
+                        <Border Style="{StaticResource TileStyle}">
+                            <StackPanel Spacing="{StaticResource SpaceXs}">
+                                <TextBlock Style="{StaticResource TileLabelStyle}" Text="Saved by the cache" />
+                                <TextBlock x:Name="SavedText" Style="{StaticResource TileValueStyle}" />
+                                <TextBlock x:Name="SavedNote" Style="{StaticResource SecondaryCaptionStyle}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource TileStyle}">
+                            <StackPanel Spacing="{StaticResource SpaceXs}">
+                                <TextBlock Style="{StaticResource TileLabelStyle}" Text="Answers" />
+                                <TextBlock x:Name="AnswersText" Style="{StaticResource TileValueStyle}" />
+                                <TextBlock x:Name="AnswersNote" Style="{StaticResource SecondaryCaptionStyle}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource TileStyle}">
+                            <StackPanel Spacing="{StaticResource SpaceXs}">
+                                <TextBlock Style="{StaticResource TileLabelStyle}" Text="Tokens written" />
+                                <TextBlock x:Name="OutputText" Style="{StaticResource TileValueStyle}" />
+                                <TextBlock x:Name="OutputNote" Style="{StaticResource SecondaryCaptionStyle}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
 
+                    <!-- Each model's cost today, split into what it paid for. -->
                     <TextBlock
                         Margin="{StaticResource GroupHeaderMargin}"
                         Style="{StaticResource BodyStrongTextBlockStyle}"
-                        Text="Week"
+                        Text="Cost by model today"
                         ui:GridProbe.Area="page"
-                        ui:GridProbe.Name="week" />
-                    <Border Style="{StaticResource ListCardStyle}" ui:GridProbe.Area="page" ui:GridProbe.Name="week-card">
-                        <StackPanel>
-                            <controls:MetricRow x:Name="WeekRow" />
-                            <StackPanel Padding="16,0,16,16" Spacing="{StaticResource SpaceSm}">
-                                <TextBlock x:Name="WeekPace" Style="{StaticResource SecondaryCaptionStyle}" />
-                                <controls:ActivityChart x:Name="WeekChart" Height="{StaticResource SpaceSection}" />
-                                <TextBlock Style="{StaticResource SecondaryCaptionStyle}" Text="Claude Code, last 7 days" />
+                        ui:GridProbe.Name="cost" />
+                    <Border Style="{StaticResource ListCardStyle}" ui:GridProbe.Area="page" ui:GridProbe.Name="cost-card">
+                        <StackPanel x:Name="ModelsList" />
+                    </Border>
+                    <TextBlock
+                        x:Name="UnpricedNote"
+                        Margin="0,8,0,0"
+                        Style="{StaticResource SecondaryCaptionStyle}"
+                        Text="Answers from a model without a price here count as $0."
+                        TextWrapping="Wrap" />
+
+                    <!-- Spend over time: the last hours and days side by side, then 90 days and the year. -->
+                    <TextBlock
+                        Margin="{StaticResource GroupHeaderMargin}"
+                        Style="{StaticResource BodyStrongTextBlockStyle}"
+                        Text="History"
+                        ui:GridProbe.Area="page"
+                        ui:GridProbe.Name="history" />
+                    <Grid
+                        x:Name="ChartsGrid"
+                        ColumnSpacing="{StaticResource SpaceMd}"
+                        RowSpacing="{StaticResource SpaceMd}"
+                        ui:GridProbe.Area="page"
+                        ui:GridProbe.Name="charts">
+                        <Border Style="{StaticResource TileStyle}">
+                            <StackPanel Spacing="{StaticResource SpaceMd}">
+                                <Grid>
+                                    <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Last 5 hours" />
+                                    <TextBlock x:Name="HoursTotal" HorizontalAlignment="Right" Style="{StaticResource SecondaryTextStyle}" />
+                                </Grid>
+                                <StackPanel Spacing="{StaticResource SpaceXs}">
+                                    <controls:ActivityChart x:Name="HourChart" Height="{StaticResource ChartHeight}" />
+                                    <Grid>
+                                        <TextBlock Style="{StaticResource SecondaryCaptionStyle}" Text="5 hours ago" />
+                                        <TextBlock HorizontalAlignment="Right" Style="{StaticResource SecondaryCaptionStyle}" Text="Now" />
+                                    </Grid>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource TileStyle}">
+                            <StackPanel Spacing="{StaticResource SpaceMd}">
+                                <Grid>
+                                    <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Last 7 days" />
+                                    <TextBlock x:Name="WeekTotal" HorizontalAlignment="Right" Style="{StaticResource SecondaryTextStyle}" />
+                                </Grid>
+                                <StackPanel Spacing="{StaticResource SpaceXs}">
+                                    <controls:ActivityChart x:Name="WeekChart" Height="{StaticResource ChartHeight}" />
+                                    <Grid>
+                                        <TextBlock Style="{StaticResource SecondaryCaptionStyle}" Text="7 days ago" />
+                                        <TextBlock HorizontalAlignment="Right" Style="{StaticResource SecondaryCaptionStyle}" Text="Now" />
+                                    </Grid>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <Border
+                        Margin="0,12,0,0"
+                        Style="{StaticResource TileStyle}"
+                        ui:GridProbe.Area="page"
+                        ui:GridProbe.Name="days-card">
+                        <StackPanel Spacing="{StaticResource SpaceMd}">
+                            <Grid>
+                                <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Last 90 days" />
+                                <TextBlock x:Name="DaysTotal" HorizontalAlignment="Right" Style="{StaticResource SecondaryTextStyle}" />
+                            </Grid>
+                            <StackPanel Spacing="{StaticResource SpaceXs}">
                                 <controls:ActivityChart
                                     x:Name="DaysChart"
-                                    Margin="0,8,0,0"
                                     Gap="2"
                                     Mode="Cells"
                                     Rows="1" />
-                                <TextBlock Style="{StaticResource SecondaryCaptionStyle}" Text="Last 90 days" />
-                                <controls:ActivityChart
-                                    x:Name="YearChart"
-                                    Margin="0,8,0,0"
-                                    Gap="4"
-                                    Mode="Cells"
-                                    Rows="7" />
-                                <TextBlock x:Name="YearCaption" Style="{StaticResource SecondaryCaptionStyle}" />
+                                <Grid>
+                                    <TextBlock Style="{StaticResource SecondaryCaptionStyle}" Text="90 days ago" />
+                                    <TextBlock HorizontalAlignment="Right" Style="{StaticResource SecondaryCaptionStyle}" Text="Today" />
+                                </Grid>
                             </StackPanel>
                         </StackPanel>
                     </Border>
 
-                    <TextBlock
-                        Margin="{StaticResource GroupHeaderMargin}"
-                        Style="{StaticResource BodyStrongTextBlockStyle}"
-                        Text="Cost today"
+                    <Border
+                        Margin="0,12,0,0"
+                        Style="{StaticResource TileStyle}"
                         ui:GridProbe.Area="page"
-                        ui:GridProbe.Name="cost" />
-                    <Border Style="{StaticResource ListCardStyle}" ui:GridProbe.Area="page" ui:GridProbe.Name="cost-card">
-                        <StackPanel>
-                            <StackPanel Padding="{StaticResource CardPadding}" Spacing="{StaticResource SpaceXs}">
-                                <TextBlock x:Name="CostText" Style="{StaticResource SubtitleTextBlockStyle}" />
-                                <TextBlock x:Name="CostNote" Style="{StaticResource SecondaryTextStyle}" />
-                                <TextBlock x:Name="TokensText" Style="{StaticResource SecondaryCaptionStyle}" TextWrapping="Wrap" />
-                            </StackPanel>
-                            <StackPanel x:Name="ModelsList" />
+                        ui:GridProbe.Name="year-card">
+                        <StackPanel Spacing="{StaticResource SpaceLg}">
+                            <Grid ColumnSpacing="{StaticResource SpaceLg}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="Last 52 weeks" />
+                                <StackPanel
+                                    Grid.Column="1"
+                                    HorizontalAlignment="Right"
+                                    Orientation="Horizontal"
+                                    Spacing="{StaticResource SpaceSm}">
+                                    <FontIcon
+                                        x:Name="StreakIcon"
+                                        FontSize="{StaticResource SpaceLg}"
+                                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                        Glyph="&#xE945;" />
+                                    <TextBlock x:Name="StreakText" Style="{StaticResource SecondaryTextStyle}" TextWrapping="NoWrap" />
+                                </StackPanel>
+                            </Grid>
+                            <controls:ActivityChart
+                                x:Name="YearChart"
+                                Gap="4"
+                                Mode="Cells"
+                                Rows="7" />
+                            <TextBlock x:Name="YearCaption" Style="{StaticResource SecondaryCaptionStyle}" TextWrapping="Wrap" />
                         </StackPanel>
                     </Border>
 

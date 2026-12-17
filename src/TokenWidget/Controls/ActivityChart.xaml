@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Activity charts drawn with shapes: bars (Mode="Bars") or day cells (Mode="Cells", one row for a
-     strip, seven for the year). Colors are theme brushes set in these styles, so they follow the
+     strip, seven for the year, with month and weekday names and a legend once Start is set). Colors are theme brushes set in these styles, so they follow the
      theme and Settings > Activity colors. -->
 <UserControl
     x:Class="TokenWidget.Controls.ActivityChart"
@@ -25,6 +25,10 @@
         </Style>
         <Style x:Key="CellStyle" TargetType="Rectangle">
             <Setter Property="Fill" Value="{ThemeResource ActivityBarBrush}" />
+        </Style>
+        <!-- The year's month and weekday names, and its Less / More legend. -->
+        <Style x:Key="LabelStyle" BasedOn="{StaticResource CaptionTextBlockStyle}" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
         </Style>
     </UserControl.Resources>
     <Canvas x:Name="Surface" Background="Transparent" />

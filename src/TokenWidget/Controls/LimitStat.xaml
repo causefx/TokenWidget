@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A plan limit in a few lines, for the strip at the top of Activity: name and percentage, a bar
+     in the usage colors, then when it resets and where the pace leads. -->
+<UserControl
+    x:Class="TokenWidget.Controls.LimitStat"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <StackPanel Spacing="{StaticResource SpaceSm}">
+        <VisualStateManager.VisualStateGroups>
+            <VisualStateGroup x:Name="SeverityStates">
+                <VisualState x:Name="Normal" />
+                <VisualState x:Name="Warning">
+                    <VisualState.Setters>
+                        <Setter Target="Bar.Foreground" Value="{ThemeResource UsageWarningBrush}" />
+                    </VisualState.Setters>
+                </VisualState>
+                <VisualState x:Name="Critical">
+                    <VisualState.Setters>
+                        <Setter Target="Bar.Foreground" Value="{ThemeResource UsageCriticalBrush}" />
+                    </VisualState.Setters>
+                </VisualState>
+            </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
+
+        <Grid ColumnSpacing="{StaticResource SpaceMd}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="TitleText" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
+            <TextBlock x:Name="PercentText" Grid.Column="1" Style="{StaticResource BodyStrongTextBlockStyle}" />
+        </Grid>
+        <ProgressBar
+            x:Name="Bar"
+            Background="{ThemeResource UsageBarTrackBrush}"
+            Foreground="{ThemeResource UsageNormalBrush}"
+            Maximum="100" />
+        <StackPanel Spacing="{StaticResource SpaceXs}">
+            <TextBlock
+                x:Name="ResetText"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                TextTrimming="CharacterEllipsis" />
+            <TextBlock
+                x:Name="PaceText"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                TextWrapping="Wrap" />
+        </StackPanel>
+    </StackPanel>
+</UserControl>

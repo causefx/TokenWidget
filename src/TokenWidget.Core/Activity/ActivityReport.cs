@@ -18,6 +18,27 @@ public sealed record ProjectTotal(string Project, double Cost, long Tokens);
 /// (answers less than 30 minutes apart), so a session resumed today doesn't count yesterday.
 public sealed record ActiveSession(string Session, string Project, DateTimeOffset Started, DateTimeOffset LastAnswer);
 
+/// Days in a row with an answer. Current ends today, or yesterday while today has none yet (the day is not over).
+public sealed record DayStreak(int Current, int Longest, int ActiveDays)
+{
+    /// Over a year of days, oldest first; null days (still to come) end the list.
+    public static DayStreak Of(IReadOnlyList<double?> days)
+    {
+        int longest = 0, run = 0, active = 0, last = -1;
+        for (var i = 0; i < days.Count; i++)
+        {
+            if (days[i] is not { } v) continue;
+            last = i;
+            if (v > 0) { active++; run++; longest = Math.Max(longest, run); }
+            else run = 0;
+        }
+        var current = 0;
+        var from = last >= 0 && days[last] is <= 0 ? last - 1 : last;
+        for (var i = from; i >= 0 && days[i] is > 0; i--) current++;
+        return new(current, longest, active);
+    }
+}
+
 /// Everything the Activity page shows, built from saved answers. Times are local: "today" starts at
 /// local midnight. Costs are the API's pay-as-you-go prices; answers from an unknown model count 0 $.
 public sealed record ActivityReport(
@@ -36,7 +57,9 @@ public sealed record ActivityReport(
     IReadOnlyList<ActiveSession> Active,
     IReadOnlyList<string> Tips,
     string? WeekStory,
-    bool TodayHasUnpriced)
+    bool TodayHasUnpriced,
+    int TodayAnswers,
+    int TodaySessions)
 {
     public const int HourBars = 30, WeekBars = 28, Days = 90, YearWeeks = 53;
     public static readonly TimeSpan HourBar = TimeSpan.FromMinutes(10), WeekBar = TimeSpan.FromHours(6);
@@ -46,6 +69,9 @@ public sealed record ActivityReport(
     public long TodayOutput => TodayModels.Sum(m => m.Output);
     public long TodayCacheRead => TodayModels.Sum(m => m.CacheRead);
     public long TodayCacheWrite => TodayModels.Sum(m => m.CacheWrite);
+    /// The share of today's prompt tokens read from the cache, 0 to 1; null with no prompt tokens.
+    public double? TodayCacheHitRate => (TodayInput + TodayCacheRead + TodayCacheWrite) is > 0 and var all ? (double)TodayCacheRead / all : null;
+    public DayStreak Streak => DayStreak.Of(Year);
 
     public static ActivityReport Empty(DateTimeOffset now) =>
         Build([], now, TimeZoneInfo.Local, CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek);
@@ -67,6 +93,8 @@ public sealed record ActivityReport(
         var models = new Dictionary<string, (long In, long Out, long Read, long W5, long W1, CostParts Costs, bool Priced)>();
         var projects = new Dictionary<string, (double Cost, long Tokens)>();
         double todayCost = 0, todaySaved = 0;
+        var todayAnswers = 0;
+        var todaySessions = new HashSet<string>();
         var unpriced = false;
         var weekByModel = new Dictionary<string, (double Cost, long Output)>();
         var weekByDay = new Dictionary<DateOnly, double>();
@@ -95,6 +123,8 @@ public sealed record ActivityReport(
             if (day == today)
             {
                 todayCost += dollars;
+                todayAnswers++;
+                if (e.Session.Length > 0) todaySessions.Add(e.Session);
                 todaySaved += ModelPrices.CacheSaving(e);
                 unpriced |= cost is null;
                 var m = models.GetValueOrDefault(e.Model);
@@ -135,7 +165,7 @@ public sealed record ActivityReport(
         var story = Story(weekSessions.Count, weekProjects, weekByModel, weekByDay, weekCost);
 
         return new ActivityReport(now, since, events.Count, hours, week, days, year, firstDay, todayCost, todaySaved,
-            todayModels, todayProjects, ActiveSessions(events, now), tips, story, unpriced);
+            todayModels, todayProjects, ActiveSessions(events, now), tips, story, unpriced, todayAnswers, todaySessions.Count);
     }
 
     /// Sessions that answered in the last 15 minutes, the longest-running first.
