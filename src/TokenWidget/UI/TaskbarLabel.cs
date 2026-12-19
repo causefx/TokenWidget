@@ -5,7 +5,8 @@ namespace TokenWidget.UI;
 
 /// Session and week drawn on the taskbar itself: left of the tray on a horizontal taskbar,
 /// above it on a vertical one. Windows 11 has no API for this (deskbands are gone), so it is a
-/// borderless layered window owned by the taskbar, which keeps it above the taskbar in z-order.
+/// borderless layered window owned by the taskbar, which keeps it above the taskbar in z-order,
+/// except when Explorer raises the taskbar alone: then the label lifts itself back over it (KeepAbove).
 ///
 /// An owner in another process (Explorer) joins the two threads' input queues, so the window lives
 /// on its own thread that only draws: a busy UI thread here can never make the taskbar wait.
@@ -237,6 +238,7 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
 
         var wasShown = _shown;
         _shown = true;
+        if (KeepAbove(hwnd, taskbar) && wasShown) AgentLog.Line("TASKBAR label was under the taskbar: raised");
         if (!_hover) _turnClock.Start();
         Mascot(hwnd, content.Look.Mascot ? [.. content.Groups.Select(g => g.Clawd)] : []);
         if (!force && wasShown && _last.X == x && _last.Y == y && _last.W == w && _last.H == h && Equals(_last.Key, key)) return;
@@ -320,6 +322,49 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
         for (var g = 0; g < places.Count && g < groups.Count; g++)
             if (along < places[g].To + (g + 1 < places.Count ? (places[g + 1].From - places[g].To) / 2 : int.MaxValue / 2)) return groups[g].Account;
         return groups[^1].Account;
+    }
+
+    /// Whether a window lies under another in the z-order.
+    internal static bool IsBelow(nint hwnd, nint other)
+    {
+        var above = hwnd;
+        for (var i = 0; i < 4096 && (above = GetWindow(above, GW_HWNDPREV)) != 0; i++)
+            if (above == other) return true;
+        return false;
+    }
+
+    /// Lifts a window back over its owner; true when it was under it. An owned window follows its
+    /// owner up the z-order, but not when the owner is raised with SWP_NOOWNERZORDER, as Explorer
+    /// raises the taskbar now and then: the label was then shown, in place, and unseen under the
+    /// taskbar until a click on the taskbar brought its owned windows up again. The owner stays where it is.
+    internal static bool KeepAbove(nint hwnd, nint owner)
+    {
+        if (owner == 0 || !IsBelow(hwnd, owner)) return false;
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        return true;
+    }
+
+    /// For the self-test: two hidden windows, the owner raised alone as Explorer raises the taskbar.
+    /// Fell: the owned one was left under its owner. Back: KeepAbove lifted it over the owner again.
+    internal static (bool Fell, bool Back) OrderCheck()
+    {
+        fixed (char* name = "Static")
+        {
+            const uint style = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+            var owner = CreateWindowExW(style, name, null, WS_POPUP, 0, 0, 0, 0, 0, 0, 0, 0);
+            var owned = CreateWindowExW(style, name, null, WS_POPUP, 0, 0, 0, 0, owner, 0, 0, 0);
+            try
+            {
+                SetWindowPos(owner, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+                var fell = IsBelow(owned, owner);
+                return (fell, KeepAbove(owned, owner) && !IsBelow(owned, owner) && !KeepAbove(owned, owner));
+            }
+            finally
+            {
+                DestroyWindow(owned);
+                DestroyWindow(owner);
+            }
+        }
     }
 
     private void Hide(nint hwnd)
@@ -495,6 +540,8 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
     private const uint WM_APP_UPDATE = 0x8001, TME_LEAVE = 0x2, SPI_GETCLIENTAREAANIMATION = 0x1042;
     private const nuint AnimationTimer = 2, TurnTimer = 3;
     private const int SW_HIDE = 0, SW_SHOWNOACTIVATE = 4, GWLP_HWNDPARENT = -8;
+    private const uint GW_HWNDPREV = 3, SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOACTIVATE = 0x10, SWP_NOOWNERZORDER = 0x200;
+    private const nint HWND_TOPMOST = -1;
     private const nint MA_NOACTIVATE = 3, IDC_ARROW = 32512;
 
     [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; public readonly int Width => Right - Left; public readonly int Height => Bottom - Top; }
@@ -537,6 +584,8 @@ internal sealed unsafe partial class TaskbarLabel : IDisposable
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool GetMonitorInfoW(nint monitor, ref MONITORINFO info);
     [LibraryImport("user32.dll")] private static partial nint SetWindowLongPtrW(nint hwnd, int index, nint value);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool ShowWindow(nint hwnd, int command);
+    [LibraryImport("user32.dll")] private static partial nint GetWindow(nint hwnd, uint command);
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool SetWindowPos(nint hwnd, nint after, int x, int y, int width, int height, uint flags);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool UpdateLayeredWindow(nint hwnd, nint screenDc, POINT* position, SIZE* size, nint sourceDc, POINT* source, uint key, BLENDFUNCTION* blend, uint flags);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool TrackMouseEvent(ref TRACKMOUSEEVENT track);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool GetCursorPos(out POINT point);

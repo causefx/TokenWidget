@@ -136,6 +136,11 @@ public static partial class SelfTest
             Check("the label fits a horizontal taskbar", flat.Height <= 44 && flat.Width > flat.Height, $"{flat.Width}x{flat.Height}");
             Check("the label stacks inside a vertical taskbar", side.Width <= 48 && side.Height > flat.Height, $"{side.Width}x{side.Height}");
         }
+        {
+            // Explorer raises the taskbar without its owned windows now and then: the label would stay under it.
+            var (fell, back) = TaskbarLabel.OrderCheck();
+            Check("a label left under the taskbar lifts itself back over it", fell && back, $"fell {fell}, back {back}");
+        }
 
         // Every label style, at every text size, fits the taskbar at 100 % and 150 %.
         var misfits = new List<string>();
