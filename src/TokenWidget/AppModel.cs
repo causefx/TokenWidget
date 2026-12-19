@@ -291,6 +291,10 @@ public partial class AppModel : ObservableObject
     [ObservableProperty]
     public partial IReadOnlyDictionary<string, Core.Activity.ClaudeCodeState>? ClaudeCodeByAccount { get; set; }
 
+    /// The Claude Code sessions running on this PC, oldest first, for the agent watchers (AgentWatch).
+    [ObservableProperty]
+    public partial IReadOnlyList<Core.Activity.WatchedSession> Sessions { get; set; } = [];
+
     /// When Claude Code last wrote to each account's session logs, by account id (ClaudeWatch).
     public IReadOnlyDictionary<string, DateTimeOffset>? ClaudeCodeLastWrite { get; set; }
 

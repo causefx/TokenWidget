@@ -33,6 +33,10 @@ settings stay in `%LOCALAPPDATA%\TokenWidget`; delete that folder too to remove 
   and it sits before the numbers: calm, busy while Claude Code works, waving when it's your turn,
   ringing a bell when Claude Code waits for your approval (with an optional Claude Code hook),
   sweating and panicking near your limits, asleep until a limit resets, puzzled when the sign-in is gone.
+- **Agent watchers**: a small bar at the edge of the screen for each running Claude Code session, in
+  a terminal or in VS Code, Cursor or Windsurf, colored by what it does: thinking, executing, waiting
+  for you, done. Point at them and they open into cards; click one to jump to its terminal or
+  editor, right-click to open its folder, copy its path or hide it. Frost or Neon, either edge, four sizes.
 - **Widgets board** (Win+W): a Claude usage widget in three sizes.
 - **Colors**: presets from TokenEater or your own, and the warning and critical levels.
 
@@ -64,6 +68,9 @@ answers are kept in a local SQLite file. Update checks go to GitHub.
 The Activity page reads Claude Code's session logs in `%USERPROFILE%\.claude\projects` for token
 counts per answer (time, folder, model, tokens), never the text, and sends nothing. Costs there are
 what the API would charge at list prices, worked out on your PC.
+
+The agent watchers read Claude Code's list of running sessions (`%USERPROFILE%\.claude\sessions`)
+and the ends of their logs for what each one does, never the conversation, and send nothing.
 
 ## Build it yourself
 

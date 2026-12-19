@@ -1,3 +1,4 @@
+using TokenWidget.Core.Activity;
 using TokenWidget.Core.Usage;
 using TokenWidget.Pages;
 using TokenWidget.UI;
@@ -30,6 +31,7 @@ public static class Snapshot
         var expanders = new Dictionary<string, (string Name, string File)>
         {
             ["settings-taskbar"] = ("LabelExpander", "settings-taskbar-label"),
+            ["settings-watchers"] = ("WatcherExpander", "settings-watchers-open"),
             ["settings-colors"] = ("ColorsExpander", "settings-colors-open"),
             // The seeded second account (APP_SEED=accounts): its name, folder, and Remove.
             ["settings-accounts"] = ($"AccountExpander-{SeedData.WorkAccountId}", "settings-accounts-open"),
@@ -112,6 +114,10 @@ public static class Snapshot
                 WriteClawdColorSheet(dark, Path.Combine(dir, $"taskbar-clawd-colors-{(dark ? "dark" : "light")}.png"));
                 WriteTurnsSheet(model, dark, Path.Combine(dir, $"taskbar-turns-{(dark ? "dark" : "light")}.png"));
             }
+        }
+        if (only is null || only.Contains("watchers") || only.Contains("settings-watchers") || only.Contains("settings"))
+        {
+            foreach (var dark in new[] { false, true }) WriteWatcherSheet(dark, Path.Combine(dir, $"watchers-{(dark ? "dark" : "light")}.png"));
         }
         if (only is null || only.Any(o => o.StartsWith("settings", StringComparison.Ordinal)))
         {
@@ -379,6 +385,40 @@ public static class Snapshot
                 sheet.Blend(frame, width, height, 16 + f % perRow * (width + 4), y + f / perRow * (height + 4));
             }
             y += 2 * (height + 4);
+        }
+        File.WriteAllBytes(path, Widgets.BarImage.Png(sheet.ToRgba(), sheet.Width, sheet.Height));
+        AgentLog.Line($"SNAPSHOT {path}");
+    }
+
+    /// The agent watchers float at the edge of the screen, outside the window: sample sessions, one in
+    /// each state, on a desktop-colored sheet. Frost at rest, open, open with the pointer on the third
+    /// card, and open in simple mode; Neon at rest and open; on the left edge with project and branch;
+    /// with conversation titles and two accounts' dots; and Frost open at 150 %.
+    private static void WriteWatcherSheet(bool dark, string path)
+    {
+        var frost = WatcherLook.Default;
+        var neon = frost with { Style = WatcherStyle.Neon };
+        var plain = WatcherArt.Samples();
+        PixelCanvas[] strips =
+        [
+            WatcherArt.Still(plain, frost, 1, 0),
+            WatcherArt.Still(plain, frost, 1, WatcherArt.OpenProximity),
+            WatcherArt.Still(plain, frost, 1, WatcherArt.OpenProximity, under: 2),
+            WatcherArt.Still(plain, frost with { Detailed = false }, 1, WatcherArt.OpenProximity),
+            WatcherArt.Still(plain, neon, 1, 0),
+            WatcherArt.Still(plain, neon, 1, WatcherArt.OpenProximity),
+            WatcherArt.Still(plain, frost with { LeftSide = true, Titles = WatcherTitles.ProjectAndBranch }, 1, WatcherArt.OpenProximity),
+            WatcherArt.Still(WatcherArt.Samples(accounts: true), frost with { Titles = WatcherTitles.SessionTitle }, 1, WatcherArt.OpenProximity),
+            WatcherArt.Still(plain, frost, 1.5f, WatcherArt.OpenProximity),
+        ];
+        using var sheet = new PixelCanvas(16 + strips.Sum(s => s.Width + 16), 32 + strips.Max(s => s.Height));
+        sheet.Clear(dark ? 0xFF202020u : 0xFFE4E4E4u);
+        var x = 16;
+        foreach (var strip in strips)
+        {
+            Blit(sheet, strip, x, 16);
+            x += strip.Width + 16;
+            strip.Dispose();
         }
         File.WriteAllBytes(path, Widgets.BarImage.Png(sheet.ToRgba(), sheet.Width, sheet.Height));
         AgentLog.Line($"SNAPSHOT {path}");

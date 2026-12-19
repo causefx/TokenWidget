@@ -170,11 +170,13 @@ public sealed partial class AccountsSettingsPage : Page
         return card;
     }
 
-    /// A "#RRGGBB" color for the account's Clawd, or null for its default; the taskbar follows.
+    /// A "#RRGGBB" color for the account's Clawd, or null for its default; the taskbar and the
+    /// agent watchers' account dots follow.
     internal void SetClawdColor(string id, string? hex)
     {
         Model.SetMascotColor(id, hex);
         App.UpdateTaskbar();
+        App.UpdateWatchers();
     }
 
     private async void OnAdd(object sender, RoutedEventArgs e)

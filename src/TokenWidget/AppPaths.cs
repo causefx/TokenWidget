@@ -107,6 +107,30 @@ public sealed class Prefs
     /// Folders removed in Settings > Accounts: never added back at launch.
     public List<string>? RemovedAccountFolders { get; set; }
 
+    /// Agent watchers: the floating strip of live Claude Code sessions at the edge of the screen (UI/WatcherOverlay).
+    public bool Watchers { get; set; } = true;
+    /// frost or neon.
+    public string WatcherStyle { get; set; } = "frost";
+    /// Cards say what a working session does (thinking, executing, subagent, compacting), not just "Working".
+    public bool WatchersDetailed { get; set; } = true;
+    /// What a card's first line names: branch, project, or title.
+    public string WatcherTitles { get; set; } = "branch";
+    /// On the left edge of the screen instead of the right.
+    public bool WatchersLeft { get; set; }
+    public double WatcherScale { get; set; } = 1.1;
+    /// How near the edge the pointer opens the cards: minimal, narrow, medium, wide.
+    public string WatcherZone { get; set; } = "minimal";
+    /// The card under the pointer grows a little more than the others.
+    public bool WatcherDock { get; set; } = true;
+    /// The glow of a working session and the nudge of one that finished.
+    public bool WatcherAnimations { get; set; } = true;
+    /// How often the sessions are looked at: 2, 5 or 10 seconds.
+    public int WatcherSeconds { get; set; } = 2;
+    /// Keep the PC awake while a watched session works.
+    public bool WatchersKeepAwake { get; set; }
+    /// How far the strip was dragged up (negative) or down from the middle of the screen, in epx.
+    public int WatcherOffset { get; set; }
+
     private static Prefs? _current;
     public static Prefs Current => _current ??= Load();
 

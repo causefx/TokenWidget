@@ -33,6 +33,27 @@ internal sealed unsafe partial class PixelCanvas : IDisposable
 
     public void FillRoundRect(float x, float y, float width, float height, float radius, uint argb)
     {
+        if (width <= 0 || height <= 0) return;
+        var path = RoundRect(x, y, width, height, radius);
+        GdipCreateSolidFill(argb, out var brush);
+        GdipFillPath(_graphics, brush, path);
+        GdipDeleteBrush(brush);
+        GdipDeletePath(path);
+    }
+
+    /// A rounded rectangle's outline, the stroke centered on its edge.
+    public void StrokeRoundRect(float x, float y, float width, float height, float radius, float stroke, uint argb)
+    {
+        if (width <= 0 || height <= 0) return;
+        var path = RoundRect(x, y, width, height, radius);
+        GdipCreatePen1(argb, stroke, UnitPixel, out var pen);
+        GdipDrawPath(_graphics, pen, path);
+        GdipDeletePen(pen);
+        GdipDeletePath(path);
+    }
+
+    private static nint RoundRect(float x, float y, float width, float height, float radius)
+    {
         var d = Math.Min(radius * 2, Math.Min(width, height));
         GdipCreatePath(0, out var path);
         if (d <= 0) GdipAddPathRectangle(path, x, y, width, height);
@@ -44,10 +65,7 @@ internal sealed unsafe partial class PixelCanvas : IDisposable
             GdipAddPathArc(path, x, y + height - d, d, d, 90, 90);
             GdipClosePathFigure(path);
         }
-        GdipCreateSolidFill(argb, out var brush);
-        GdipFillPath(_graphics, brush, path);
-        GdipDeleteBrush(brush);
-        GdipDeletePath(path);
+        return path;
     }
 
     /// A circle's arc with round ends. Angles in degrees, 0 at three o'clock, clockwise.
@@ -74,20 +92,27 @@ internal sealed unsafe partial class PixelCanvas : IDisposable
     }
 
     /// The ink width and line height of a text in pixels.
-    public (float Width, float Height) Measure(string text, float px, TextWeight weight)
+    public (float Width, float Height) Measure(string text, float px, TextWeight weight, string? family = null)
     {
-        using var font = new Font(px, weight);
+        using var font = new Font(px, weight, family);
         var layout = new RectF(0, 0, 10_000, 10_000);
         GdipMeasureString(_graphics, text, text.Length, font.Handle, in layout, font.Format, out var box, out _, out _);
         return (box.Width, box.Height);
     }
 
     /// Text in a box: align 0 left, 1 center, 2 right; vertically centered on the line box.
-    public void Text(string text, float x, float y, float width, float height, float px, TextWeight weight, uint argb, int align = 1)
+    /// family: another font than Segoe UI (the first one installed of a comma separated list).
+    /// trim: a text wider than the box ends in "…" instead of running past it.
+    public void Text(string text, float x, float y, float width, float height, float px, TextWeight weight, uint argb, int align = 1, string? family = null, bool trim = false)
     {
-        using var font = new Font(px, weight);
+        using var font = new Font(px, weight, family);
         GdipSetStringFormatAlign(font.Format, align);
         GdipSetStringFormatLineAlign(font.Format, 1);
+        if (trim)
+        {
+            GdipSetStringFormatFlags(font.Format, 0x1000);   // NoWrap, clipped to the box
+            GdipSetStringFormatTrimming(font.Format, 3);     // EllipsisCharacter
+        }
         GdipCreateSolidFill(argb, out var brush);
         var layout = new RectF(x, y, width, height);
         GdipDrawString(_graphics, text, text.Length, font.Handle, in layout, font.Format, brush);
@@ -217,7 +242,7 @@ internal sealed unsafe partial class PixelCanvas : IDisposable
         public nint Handle, Format;
         private readonly nint _family;
 
-        public Font(float px, TextWeight weight)
+        public Font(float px, TextWeight weight, string? family = null)
         {
             // GDI+ sees the Semibold and Light cuts of Segoe UI as their own families.
             var (name, style) = weight switch
@@ -226,7 +251,15 @@ internal sealed unsafe partial class PixelCanvas : IDisposable
                 TextWeight.Bold => ("Segoe UI", 1),
                 _ => ("Segoe UI", 0),
             };
-            if (GdipCreateFontFamilyFromName(name, 0, out _family) != 0) GdipCreateFontFamilyFromName("Segoe UI", 0, out _family);
+            var found = false;
+            if (family is not null)
+            {
+                // Another family has its weights as styles: bold for semibold and bold.
+                style = weight == TextWeight.Regular ? 0 : 1;
+                foreach (var candidate in family.Split(','))
+                    if (found = GdipCreateFontFamilyFromName(candidate.Trim(), 0, out _family) == 0) break;
+            }
+            if (!found && GdipCreateFontFamilyFromName(name, 0, out _family) != 0) GdipCreateFontFamilyFromName("Segoe UI", 0, out _family);
             GdipCreateFont(_family, px, style, UnitPixel, out Handle);
             GdipStringFormatGetGenericTypographic(out var generic);
             GdipCloneStringFormat(generic, out Format);
@@ -319,6 +352,8 @@ internal sealed unsafe partial class PixelCanvas : IDisposable
     [LibraryImport("gdiplus.dll")] private static partial int GdipClosePathFigure(nint path);
     [LibraryImport("gdiplus.dll")] private static partial int GdipAddPathRectangle(nint path, float x, float y, float width, float height);
     [LibraryImport("gdiplus.dll")] private static partial int GdipFillPath(nint graphics, nint brush, nint path);
+    [LibraryImport("gdiplus.dll")] private static partial int GdipDrawPath(nint graphics, nint pen, nint path);
+    [LibraryImport("gdiplus.dll")] private static partial int GdipSetStringFormatTrimming(nint format, int trimming);
     [LibraryImport("gdiplus.dll")] private static partial int GdipDeletePath(nint path);
     [LibraryImport("gdiplus.dll", StringMarshalling = StringMarshalling.Utf16)] private static partial int GdipCreateFontFamilyFromName(string name, nint collection, out nint family);
     [LibraryImport("gdiplus.dll")] private static partial int GdipDeleteFontFamily(nint family);

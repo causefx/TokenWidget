@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="TokenWidget.Pages.WatchersSettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:TokenWidget.Controls"
+    xmlns:toolkit="using:CommunityToolkit.WinUI.Controls"
+    xmlns:ui="using:TokenWidget.UI">
+
+    <Page.Resources>
+        <!-- The legend's rows are built in code: a style keeps their gray following the theme. -->
+        <Style x:Key="LegendNoteStyle" BasedOn="{StaticResource BodyTextBlockStyle}" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+        </Style>
+    </Page.Resources>
+
+    <!-- A pane under Settings, like Windows Settings: the title, then one card per setting. -->
+    <ScrollViewer>
+        <!-- The Grid centers the column. A ScrollViewer places a child with MaxWidth by its
+             desired width, so in a maximized window the column slides off the right edge. -->
+        <Grid>
+            <StackPanel
+                MaxWidth="{StaticResource ContentMaxWidth}"
+                Padding="{StaticResource PageMargin}"
+                ui:GridArea.Name="page"
+                ui:GridArea.Inset="{StaticResource SpaceXxl}">
+                <controls:SettingsTitle
+                    Margin="{StaticResource PageHeaderMargin}"
+                    Section="Agent watchers"
+                    ui:GridProbe.Area="page"
+                    ui:GridProbe.Name="title" />
+
+                <StackPanel Spacing="{StaticResource SpaceXs}" ui:GridProbe.Area="page" ui:GridProbe.Name="cards">
+                    <toolkit:SettingsCard Description="A small bar at the edge of the main display for each running Claude Code session, in a terminal or in VS Code, Cursor or Windsurf. Point at them to open the cards, click one to jump to its session, right-click for more." Header="Agent watchers">
+                        <toolkit:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE7B3;" />
+                        </toolkit:SettingsCard.HeaderIcon>
+                        <ToggleSwitch x:Name="WatchersSwitch" Toggled="OnToggled" />
+                    </toolkit:SettingsCard>
+                    <toolkit:SettingsExpander
+                        x:Name="WatcherExpander"
+                        Description="How the watchers look. Open for a preview, what the colors mean, what the cards say, the side of the screen, and the size."
+                        Header="Style">
+                        <toolkit:SettingsExpander.HeaderIcon>
+                            <FontIcon Glyph="&#xE771;" />
+                        </toolkit:SettingsExpander.HeaderIcon>
+                        <ComboBox x:Name="StyleBox" MinWidth="200" SelectionChanged="OnChanged" />
+                        <toolkit:SettingsExpander.Items>
+                            <!-- Sample sessions drawn by the overlay's own code: at rest, then open. -->
+                            <toolkit:SettingsCard x:Name="PreviewCard" ContentAlignment="Left">
+                                <StackPanel Spacing="{StaticResource SpaceLg}">
+                                    <StackPanel Orientation="Horizontal" Spacing="{StaticResource SpaceSm}">
+                                        <Image x:Name="PreviewClosedImage" VerticalAlignment="Center" Stretch="None" />
+                                        <Image x:Name="PreviewOpenImage" VerticalAlignment="Center" Stretch="None" />
+                                    </StackPanel>
+                                    <StackPanel x:Name="LegendPanel" Spacing="{StaticResource SpaceXs}" />
+                                </StackPanel>
+                            </toolkit:SettingsCard>
+                            <toolkit:SettingsCard Description="Thinking, executing, subagent and compacting each have a color. Off: one color for a session at work." Header="Say what a working session does">
+                                <ToggleSwitch x:Name="DetailedSwitch" Toggled="OnToggled" />
+                            </toolkit:SettingsCard>
+                            <toolkit:SettingsCard Description="A name given with /rename always comes first." Header="Card title">
+                                <ComboBox x:Name="TitlesBox" MinWidth="200" SelectionChanged="OnChanged" />
+                            </toolkit:SettingsCard>
+                            <toolkit:SettingsCard Description="Drag the watchers up or down to move them along the edge." Header="Side of the screen">
+                                <ComboBox x:Name="SideBox" MinWidth="200" SelectionChanged="OnChanged" />
+                            </toolkit:SettingsCard>
+                            <toolkit:SettingsCard Header="Size">
+                                <ComboBox x:Name="SizeBox" MinWidth="200" SelectionChanged="OnChanged" />
+                            </toolkit:SettingsCard>
+                            <toolkit:SettingsCard Description="The card under the pointer grows a little more than the others." Header="Dock effect">
+                                <ToggleSwitch x:Name="DockSwitch" Toggled="OnToggled" />
+                            </toolkit:SettingsCard>
+                            <toolkit:SettingsCard Description="A session at work glows, and one that just finished nudges until you look. Off with Windows' animation effects." Header="Animations">
+                                <ToggleSwitch x:Name="AnimationsSwitch" Toggled="OnToggled" />
+                            </toolkit:SettingsCard>
+                        </toolkit:SettingsExpander.Items>
+                    </toolkit:SettingsExpander>
+                    <toolkit:SettingsCard Description="How near the edge the pointer opens the cards. A smaller area leaves more of the screen to click; open cards stay open over a wider one." Header="Pointer area">
+                        <toolkit:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE8B0;" />
+                        </toolkit:SettingsCard.HeaderIcon>
+                        <ComboBox x:Name="ZoneBox" MinWidth="200" SelectionChanged="OnChanged" />
+                    </toolkit:SettingsCard>
+                    <toolkit:SettingsCard Description="How often the running sessions are looked at. It reads local files only, and nothing while they have not changed." Header="Check sessions every">
+                        <toolkit:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE823;" />
+                        </toolkit:SettingsCard.HeaderIcon>
+                        <ComboBox x:Name="SecondsBox" MinWidth="200" SelectionChanged="OnChanged" />
+                    </toolkit:SettingsCard>
+                    <toolkit:SettingsCard Description="While a session is at work, this PC does not go to sleep. The screen may still turn off. A session silent for an hour no longer counts." Header="Keep this PC awake">
+                        <toolkit:SettingsCard.HeaderIcon>
+                            <FontIcon Glyph="&#xE7E8;" />
+                        </toolkit:SettingsCard.HeaderIcon>
+                        <ToggleSwitch x:Name="KeepAwakeSwitch" Toggled="OnToggled" />
+                    </toolkit:SettingsCard>
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</Page>

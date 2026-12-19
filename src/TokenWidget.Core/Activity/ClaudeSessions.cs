@@ -225,8 +225,10 @@ public sealed class SessionWatch(string projectsFolder, string? askFolder)
         return new SessionActivity(write, turn);
     }
 
+    private Dictionary<string, DateTimeOffset> Asks(DateTimeOffset now) => ReadAsks(askFolder, now);
+
     /// Prompts the approval hook saw lately, by session id. Markers older than a day are deleted.
-    private Dictionary<string, DateTimeOffset> Asks(DateTimeOffset now)
+    public static Dictionary<string, DateTimeOffset> ReadAsks(string? askFolder, DateTimeOffset now)
     {
         var asks = new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
         if (askFolder is null || !Directory.Exists(askFolder)) return asks;

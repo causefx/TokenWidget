@@ -13,6 +13,7 @@ public static class SettingsSections
         new("settings-usage", "Usage", "", typeof(UsageSettingsPage)),              // Refresh
         new("settings-accounts", "Accounts", "\uE716", typeof(AccountsSettingsPage)),   // People
         new("settings-taskbar", "Taskbar", "", typeof(TaskbarSettingsPage)),
+        new("settings-watchers", "Agent watchers", "\uE7B3", typeof(WatchersSettingsPage)),  // RedEye
         new("settings-colors", "Usage colors", "", typeof(ColorsSettingsPage)),
         new("settings-activity-colors", "Activity colors", "", typeof(ActivityColorsSettingsPage)), // Personalize
         new("settings-widgets", "Widgets board", "", typeof(WidgetsSettingsPage)),

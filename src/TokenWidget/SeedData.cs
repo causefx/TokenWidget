@@ -30,6 +30,33 @@ public static class SeedData
         // Work's own logs, fewer and in other projects, in its own folder's projects.
         if (scenario == "accounts")
             WriteSessionLogs(Path.Combine(AppPaths.Store + ".work", "projects"), now, idPrefix: "work-", days: 60, seed: 11, projectNames: ["client-portal", "billing", "data-pipeline"], runningNow: false);
+        // Today's sessions as running ones, for the agent watchers: two at work, one done.
+        WriteSessionRegistry(AgentWatch.SeedSessionsFolder, now,
+            (4101, "today-web", "web-app", "claude-vscode", "busy", 134, "Rework the checkout flow"),
+            (4102, "today-api", "api-server", "cli", "busy", 47, null),
+            (4103, "today-infra", "infra", "cli", "idle", 280, null));
+        if (scenario == "accounts")
+            WriteSessionRegistry(Path.Combine(AppPaths.Store + ".work", "sessions"), now, (4201, "work-today", "client-portal", "cli", "idle", 300, null));
+    }
+
+    /// Claude Code's registry of running sessions for seeded logs: "<folder>\<pid>.json", shaped like
+    /// the real entries but without the process's start time, since the pids are made up (a test run
+    /// takes every entry as running). Title: the name Claude Code gave the conversation.
+    public static void WriteSessionRegistry(string folder, DateTimeOffset now,
+        params (int Pid, string Session, string Project, string Entrypoint, string Status, int MinutesAgo, string? Title)[] sessions)
+    {
+        if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        Directory.CreateDirectory(folder);
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        foreach (var s in sessions)
+        {
+            var cwd = Path.Combine(home, "projects", s.Project).Replace(@"\", @"\\");
+            var name = s.Title is null ? "" : $"\"name\":\"{s.Title}\",\"nameSource\":\"auto\",";
+            File.WriteAllText(Path.Combine(folder, $"{s.Pid}.json"),
+                $"{{\"pid\":{s.Pid},\"sessionId\":\"{s.Session}\",\"cwd\":\"{cwd}\",\"startedAt\":{now.AddMinutes(-s.MinutesAgo).ToUnixTimeMilliseconds()},"
+                + $"\"version\":\"2.1.350\",\"kind\":\"interactive\",\"entrypoint\":\"{s.Entrypoint}\",{name}"
+                + $"\"status\":\"{s.Status}\",\"updatedAt\":{now.ToUnixTimeMilliseconds()},\"statusUpdatedAt\":{now.ToUnixTimeMilliseconds()}}}");
+        }
     }
 
     public const string WorkAccountId = "work";

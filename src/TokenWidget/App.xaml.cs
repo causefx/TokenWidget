@@ -30,8 +30,11 @@ public partial class App : Application
     public static MainWindow MainWindow { get; private set; } = null!;
     public static ActivityService Activity { get; private set; } = null!;
 
+    public static AgentWatch Agents { get; private set; } = null!;
+
     private static TrayIcon? _tray, _weekTray;
     private static TaskbarLabel? _label;
+    private static WatcherOverlay? _watchers;
     /// What the label shows now (LabelGroup.Key of each account), so a clock tick or another account's
     /// numbers redraw it only when something on it really changes.
     private static string _labelKey = "";
@@ -77,6 +80,9 @@ public partial class App : Application
         Activity.Start();
         // What Claude Code is doing right now, for Clawd: the ends of the logs every two seconds.
         new ClaudeWatch(Model, MainWindow.DispatcherQueue).Start();
+        // The running sessions, for the agent watchers: Claude Code's registry and the ends of their logs.
+        Agents = new AgentWatch(Model, MainWindow.DispatcherQueue);
+        Agents.Start();
         AppUpdates.Start(MainWindow.DispatcherQueue);
 
         // The widget provider serves the board from the same state. Registered whenever the process
@@ -95,6 +101,11 @@ public partial class App : Application
                 if (e.PropertyName is nameof(AppModel.State) or nameof(AppModel.Now) or nameof(AppModel.Selected)) WidgetServer.Provider?.UpdateAll();
             };
             StartTray();
+            ApplyWatcherPrefs();
+            Model.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName is nameof(AppModel.Sessions) or nameof(AppModel.Accounts)) UpdateWatchers();
+            };
             Model.Start();
             // The approval hook, once on, goes into every account's settings, a newly found one too.
             if (ApprovalHookSetup.IsOn) ApprovalHookSetup.Set(true);
@@ -189,6 +200,39 @@ public partial class App : Application
         UpdateTray();
         UpdateTaskbar();
     }
+
+    /// Creates or removes the agent watchers' strip to match Settings, and has the sessions looked at
+    /// again. UI thread. Test runs never put the strip on screen.
+    public static void ApplyWatcherPrefs()
+    {
+        Agents.Poke();
+        if (IsTestRun) return;
+        if (Prefs.Current.Watchers && _watchers is null)
+        {
+            _watchers = new WatcherOverlay
+            {
+                // Off the overlay's thread: finding the session's window lists every process.
+                Jump = session => Task.Run(() => SessionJump.Go(session)),
+                Moved = offset => MainWindow.DispatcherQueue.TryEnqueue(() =>
+                {
+                    Prefs.Current.WatcherOffset = offset;
+                    Prefs.Current.Save();
+                    UpdateWatchers();
+                }),
+                Menu = (session, x, y) => MainWindow.DispatcherQueue.TryEnqueue(() =>
+                {
+                    try { _tray?.ShowMenu(x, y, AgentWatch.MenuFor(session, () => Task.Run(() => SessionJump.Go(session)), () => Agents.Hide(session.Id))); }
+                    finally { _watchers?.MenuClosed(); }
+                }),
+            };
+        }
+        else if (!Prefs.Current.Watchers && _watchers is not null) { _watchers.Dispose(); _watchers = null; }
+        UpdateWatchers();
+    }
+
+    /// The running sessions on the strip, in the look from Settings. UI thread.
+    public static void UpdateWatchers() =>
+        _watchers?.Show(new WatcherOverlay.Content(AgentWatch.Cards(Model), WatcherLook.Current, Prefs.Current.WatcherOffset));
 
     /// New usage colors or levels: the window's rings and bars, the tray icons, the taskbar label,
     /// and the widgets on the board. UI thread.
@@ -321,6 +365,9 @@ public partial class App : Application
     private static void ReleaseShell()
     {
         WidgetServer.Unregister();
+        KeepAwake.Set(false);
+        _watchers?.Dispose();
+        _watchers = null;
         _label?.Dispose();
         _label = null;
         _weekTray?.Dispose();

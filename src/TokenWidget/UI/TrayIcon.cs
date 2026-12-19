@@ -93,9 +93,11 @@ internal sealed unsafe partial class TrayIcon : IDisposable
     }
 
     /// The right-click menu at a screen point (the taskbar label shows it too). UI thread.
-    public void ShowMenu(int x, int y)
+    public void ShowMenu(int x, int y) => ShowMenu(x, y, Menu?.Invoke() ?? []);
+
+    /// Another menu at a screen point, such as an agent watcher's. UI thread.
+    public void ShowMenu(int x, int y, List<TrayMenuItem> items)
     {
-        var items = Menu?.Invoke() ?? [];
         var menu = CreatePopupMenu();
         for (var i = 0; i < items.Count; i++)
         {

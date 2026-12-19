@@ -437,7 +437,11 @@ public static partial class SelfTest
             activity?.Active.Count == 2 && activity.Active[0].Project.EndsWith("web-app", StringComparison.Ordinal), $"{activity?.Active.Count}");
         var costText = Find<TextBlock>(window.RootElement).FirstOrDefault(x => x.Name == "CostText")?.Text;
         Check("Activity shows today's cost at API prices", activity is { TodayCost: > 0 } && costText == Core.Activity.ActivityReport.Money(activity.TodayCost), costText ?? "none");
-        Check("today's projects rank by cost", activity?.TodayProjects is { Count: 3 } p && p[0].Cost >= p[1].Cost && p[1].Cost >= p[2].Cost);
+        // The seeded sessions reach back 280 minutes: in the first hours after midnight, some of the
+        // three projects' answers are yesterday's.
+        Check("today's projects rank by cost", activity?.TodayProjects is { Count: <= 3 } p
+            && (p.Count == 3 || DateTime.Now.TimeOfDay < TimeSpan.FromMinutes(285))
+            && Enumerable.Range(1, Math.Max(0, p.Count - 1)).All(i => p[i - 1].Cost >= p[i].Cost), $"{activity?.TodayProjects.Count} project(s)");
         var yearChart = Find<ActivityChart>(window.RootElement).FirstOrDefault(c => c.Name == "YearChart");
         var days = activity?.Year.Count(v => v is not null) ?? -1;
         var cells = yearChart is null ? 0 : Find<Microsoft.UI.Xaml.Shapes.Rectangle>(yearChart).Count(r => r.Tag as string != ActivityChart.LegendTag);
@@ -655,6 +659,7 @@ public static partial class SelfTest
         await Task.Delay(200);
         Check("Settings has the taskbar switches", Find<TextBlock>(window.RootElement).Any(t => t.Text == "Usage on the taskbar")
             && Find<TextBlock>(window.RootElement).Any(t => t.Text == "Week in its own tray icon"));
+        await WatcherChecksAsync(window, model);
         window.Show("settings-about");
         await Task.Delay(300);
         var updates = Find<CommunityToolkit.WinUI.Controls.SettingsCard>(window.RootElement).FirstOrDefault(c => c.Name == "UpdatesCard");
