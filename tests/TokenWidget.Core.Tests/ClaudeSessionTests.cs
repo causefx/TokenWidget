@@ -100,7 +100,9 @@ public class ClaudeSessionTests
 
             // A subagent asked, was approved and moved on: its log has a newer turn line.
             var sub = Directory.CreateDirectory(Path.Combine(folder, "a", "subagents")).FullName;
-            File.WriteAllText(Path.Combine(sub, "agent-1.jsonl"), Answer("tool_use", now.AddSeconds(-20)) + "\n" + ToolResult(now.AddSeconds(-2)) + "\n");
+            // Claude Code marks every line of a subagent's log as a sidechain.
+            static string Side(string line) => "{\"isSidechain\":true," + line[1..];
+            File.WriteAllText(Path.Combine(sub, "agent-1.jsonl"), Side(Answer("tool_use", now.AddSeconds(-20))) + "\n" + Side(ToolResult(now.AddSeconds(-2))) + "\n");
             Assert.Equal(ClaudeCodeState.Working, watch.Check(now));
             Directory.Delete(Path.Combine(folder, "a"), recursive: true);
 

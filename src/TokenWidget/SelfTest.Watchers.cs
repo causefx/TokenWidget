@@ -30,6 +30,23 @@ public static partial class SelfTest
             found.Count == 3 && Watchers.Lines(found[1], WatcherTitles.BranchFirst) == ("web-app", null)
             && Watchers.Lines(found[1], WatcherTitles.SessionTitle) == ("Rework the checkout flow", "web-app"));
 
+        // A subagent at work shows beside its session until Claude Code marks it finished.
+        var helpers = Path.Combine(Path.ChangeExtension(found[1].TranscriptPath!, null), "subagents");
+        Directory.CreateDirectory(helpers);
+        var (helperLog, helperMeta) = (Path.Combine(helpers, "agent-1.jsonl"), Path.Combine(helpers, "agent-1.meta.json"));
+        File.WriteAllText(helperLog, "{\"type\":\"user\",\"isSidechain\":true}\n");
+        File.WriteAllText(helperMeta, "{\"agentType\":\"Explore\"}");
+        var helped = App.Agents.Check()[1];
+        await Task.Delay(200);
+        var shownHelpers = AgentWatch.Cards(model)[1].Session.Subagents;
+        File.WriteAllText(helperMeta, "{\"agentType\":\"Explore\",\"finished\":true}");
+        var alone = App.Agents.Check()[1];
+        Directory.Delete(helpers, true);
+        await Task.Delay(200);
+        Check("a session's subagents show on its watcher while they run",
+            helped.Subagents is ["Explore"] && helped.State == SessionState.Thinking && shownHelpers is ["Explore"] && alone.Subagents.Count == 0,
+            $"{string.Join(",", helped.Subagents)} -> {alone.Subagents.Count}");
+
         // Hidden from its menu, a session stays off the strip until it ends; its folder's next one shows.
         var entry = Path.Combine(AgentWatch.SeedSessionsFolder, "4102.json");
         var saved = File.ReadAllText(entry);
@@ -67,6 +84,20 @@ public static partial class SelfTest
             var gap = At(width - 2, drawn[0].Bottom + (drawn[1].Y - drawn[0].Bottom) / 2);
             Check($"at rest the strip takes the pointer at its bars and lets clicks through beside them ({dpi:P0})",
                 bar >> 24 > 150 && gap >> 24 == 1 && At(2, height / 2f) == 0 && At(width - 2, 1) == 0, $"bar {bar:X8}, gap {gap:X8}, far {At(2, height / 2f):X8}");
+
+            // Subagents: a mark each beside the bar, up to four, clear of it and level with it.
+            var marksFit = new[] { 0f, WatcherArt.OpenProximity, 1f }.All(p => new[] { look, look with { LeftSide = true }, look with { Scale = 1.6f }, look with { Scale = 0.8f } }.All(l =>
+            {
+                var (w, h) = WatcherArt.Box(1, l, dpi);
+                var r = WatcherArt.Rects([new WatcherPose(p)], l, dpi, w, h)[0];
+                var marks = WatcherArt.Marks(r, p, 9, l, dpi);
+                return marks.Length == WatcherArt.MaxMarks && WatcherArt.Marks(r, p, 1, l, dpi).Length == 1
+                    && marks.All(m => m.X >= dpi && m.Right <= w - dpi && m.Y >= r.Y && m.Bottom <= r.Bottom && (l.LeftSide ? m.X > r.Right : m.Right < r.X));
+            }));
+            var beside = WatcherArt.Marks(drawn[0], 0, cards[0].Session.Subagents.Count, look, dpi);
+            var markInk = At(beside[0].X + beside[0].Width / 2, beside[0].Y + beside[0].Height / 2);
+            Check($"each subagent has a mark beside its session's bar, in its own color ({dpi:P0})",
+                marksFit && beside.Length == 2 && markInk >> 24 > 200 && (markInk & 0xFF) > ((markInk >> 16) & 0xFF) + 80, $"fit {marksFit}, mark {markInk:X8}");
 
             var mid = (drawn[0].Y + drawn[^1].Bottom) / 2;
             var wide = look with { Zone = WatcherZone.Wide };
@@ -128,7 +159,7 @@ public static partial class SelfTest
         var picked = WatcherLook.Current;
         Check("the watchers' choices save, and the preview and legend follow",
             picked is { Style: WatcherStyle.Neon, Detailed: false, LeftSide: true, Zone: WatcherZone.Medium } && Near(picked.Scale, 1.5f) && Prefs.Current.WatcherSeconds == 5
-            && rows == 6 && legend.Children.Count == 3 && preview.Width > mediumWidth, $"{picked}, legend {rows} -> {legend.Children.Count}, preview {mediumWidth} -> {preview.Width}");
+            && rows == 7 && legend.Children.Count == 4 && preview.Width > mediumWidth, $"{picked}, legend {rows} -> {legend.Children.Count}, preview {mediumWidth} -> {preview.Width}");
         detailed.IsOn = true;
         boxes.First(b => b.Name == "StyleBox").SelectedIndex = 0;
         boxes.First(b => b.Name == "SizeBox").SelectedIndex = 1;

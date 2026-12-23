@@ -24,7 +24,7 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
     {
         /// What it draws, so the same sessions in the same states redraw nothing.
         public string Key => string.Join("\n", Cards.Select(c =>
-            $"{c.Session.Id}|{c.Session.State}|{c.Session.GitBranch}|{c.Session.UserName}|{c.Session.Title}|{c.Session.ProjectPath}|{c.Session.ContextTokens}|{c.Session.ContextMax}|{c.Session.Source}|{c.AccountColor}")) + $"\n{Look}";
+            $"{c.Session.Id}|{c.Session.State}|{c.Session.GitBranch}|{c.Session.UserName}|{c.Session.Title}|{c.Session.ProjectPath}|{c.Session.ContextTokens}|{c.Session.ContextMax}|{c.Session.Source}|{c.AccountColor}|{string.Join(',', c.Session.Subagents)}")) + $"\n{Look}";
     }
 
     private static WatcherOverlay? _live;          // one overlay per process; the window procedure finds it here

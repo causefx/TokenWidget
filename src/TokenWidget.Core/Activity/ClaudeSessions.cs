@@ -26,13 +26,14 @@ public static class SessionLog
 
     /// The last line in a piece of a log that says where the conversation stands. The first line of the
     /// piece may be cut, and the last one still being written: lines that don't parse are skipped.
-    public static TurnPoint? Last(ReadOnlySpan<byte> tail)
+    /// subagent: the piece is a subagent's own log, where Claude Code marks every line as a sidechain.
+    public static TurnPoint? Last(ReadOnlySpan<byte> tail, bool subagent = false)
     {
         var end = tail.Length;
         while (end > 0)
         {
             var start = tail[..end].LastIndexOf((byte)'\n') + 1;
-            if (Point(tail[start..end]) is { } point) return point;
+            if (Point(tail[start..end], subagent) is { } point) return point;
             if (start == 0) break;
             end = start - 1;
         }
@@ -41,7 +42,7 @@ public static class SessionLog
 
     /// One line: an answer (its stop reason says whether a tool runs next or the turn ended), or a user
     /// line (a prompt or tool result: the model works on it; "[Request interrupted…": you have the turn).
-    public static TurnPoint? Point(ReadOnlySpan<byte> line)
+    public static TurnPoint? Point(ReadOnlySpan<byte> line, bool subagent = false)
     {
         if (line.IndexOf(AssistantMark) < 0 && line.IndexOf(UserMark) < 0) return null;
         try
@@ -52,7 +53,7 @@ public static class SessionLog
             if (root.ValueKind != JsonValueKind.Object) return null;
             var type = Text(root, "type");
             if (type is not ("assistant" or "user")) return null;
-            if (Flag(root, "isSidechain") || Flag(root, "isMeta")) return null;
+            if (!subagent && Flag(root, "isSidechain") || Flag(root, "isMeta")) return null;
             if (!DateTimeOffset.TryParse(Text(root, "timestamp"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at)) return null;
             if (!root.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object) return null;
 
@@ -175,7 +176,7 @@ public sealed class SessionWatch(string projectsFolder, string? askFolder)
         return now - seen.LastWrite <= QuietFor ? ClaudeCodeState.Working : ClaudeCodeState.Idle;
     }
 
-    private TurnPoint? PointOf(string path, FileInfo info)
+    private TurnPoint? PointOf(string path, FileInfo info, bool subagent = false)
     {
         var length = info.Length;
         var modified = info.LastWriteTimeUtc.Ticks;
@@ -191,7 +192,7 @@ public sealed class SessionWatch(string projectsFolder, string? askFolder)
                 var buffer = new byte[take];
                 stream.Seek(stream.Length - take, SeekOrigin.Begin);
                 stream.ReadExactly(buffer);
-                point = SessionLog.Last(buffer);
+                point = SessionLog.Last(buffer, subagent);
                 if (take == stream.Length || size >= 16L << 20) break;
             }
         }
@@ -217,7 +218,7 @@ public sealed class SessionWatch(string projectsFolder, string? askFolder)
                     if (written > write) write = written;
                     if (asked is not { } at || written < at) continue;
                     _live.Add(file.FullName);
-                    if (PointOf(file.FullName, file) is { } inner && inner.At > turn) turn = inner.At;
+                    if (PointOf(file.FullName, file, subagent: true) is { } inner && inner.At > turn) turn = inner.At;
                 }
         }
         catch (IOException) { }

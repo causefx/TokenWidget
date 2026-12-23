@@ -62,6 +62,8 @@ internal static class WatcherArt
     public const float Spacing = 4, PadV = 12, PadEdge = 8, Tolerance = 6;
     /// A bar at rest, an open card, and the card under the pointer (epx, before Scale).
     public const float BarWidth = 5, BarHeight = 22, CardWidth = 185, CardHeight = 46, OpenProximity = 0.75f;
+    /// The marks beside a watcher, one per subagent at work: never more than this many (the card has the count).
+    public const int MaxMarks = 4;
 
     private const string Mono = "Cascadia Mono, Cascadia Code, Consolas";
     private const string Icons = "Segoe Fluent Icons, Segoe MDL2 Assets";
@@ -89,11 +91,11 @@ internal static class WatcherArt
         };
 
     /// The strip's window in pixels for a number of watchers: as wide as an open card and as tall as
-    /// the stack with every card fully open, so nothing it grows into is ever cut.
+    /// the stack with every card fully open, its subagents' marks beside it, so nothing is ever cut.
     public static (int Width, int Height) Box(int count, WatcherLook look, float dpi)
     {
         var s = look.Scale * dpi;
-        return ((int)MathF.Ceiling(MathF.Max(200 * dpi, CardWidth * s + 20 * dpi)),
+        return ((int)MathF.Ceiling(MathF.Max(200 * dpi, (CardWidth + 7.5f) * s + (PadEdge + 4) * dpi)),
             (int)MathF.Ceiling(count * CardHeight * s + Math.Max(0, count - 1) * Spacing * dpi + 2 * (PadV + Tolerance) * dpi));
     }
 
@@ -120,6 +122,19 @@ internal static class WatcherArt
             y += h + Spacing * dpi;
         }
         return rects;
+    }
+
+    /// The marks for a session's subagents: small bars in a column on the watcher's inner side, level
+    /// with its middle, one each. They stand apart from the bar, whose color stays the session's own.
+    public static WatcherBox[] Marks(WatcherBox r, float proximity, int subagents, WatcherLook look, float dpi)
+    {
+        var marks = new WatcherBox[Math.Min(subagents, MaxMarks)];
+        var s = look.Scale * dpi;
+        float w = Lerp(3.5f, 4.5f, proximity) * s, h = Lerp(3.75f, 7.5f, proximity) * s, gap = Lerp(1.5f, 2.5f, proximity) * s, away = Lerp(2, 3, proximity) * s;
+        var x = look.LeftSide ? r.Right + away : r.X - away - w;
+        var y = r.Y + (r.Height - marks.Length * h - (marks.Length - 1) * gap) / 2;
+        for (var i = 0; i < marks.Length; i++) marks[i] = new WatcherBox(x, y + i * (h + gap), w, h);
+        return marks;
     }
 
     /// How open each watcher should be for a pointer at (x, y) in the box, or 0 for all of them when
@@ -217,6 +232,16 @@ internal static class WatcherArt
             else if (p > 0.3f) canvas.StrokeRoundRect(r.X + 0.5f * dpi, r.Y + 0.5f * dpi, r.Width - dpi, r.Height - dpi, radius, dpi, Argb(color, 0.3f * material));
         }
 
+        // The subagents beside it, steady while the bar glows: theirs is one color, whatever the session
+        // does. A thin dark rim keeps them readable on a light desktop and in the bar's glow.
+        var helper = Color(WatcherStatus.Subagent, look.Style);
+        foreach (var mark in Marks(r, p, session.Subagents.Count, look, dpi))
+        {
+            var rim = 0.75f * dpi;
+            canvas.FillRoundRect(mark.X - rim, mark.Y - rim, mark.Width + 2 * rim, mark.Height + 2 * rim, mark.Width / 2 + rim, Argb(0x0B0B0D, 0.5f));
+            canvas.FillRoundRect(mark.X, mark.Y, mark.Width, mark.Height, mark.Width / 2, Argb(helper, 1));
+        }
+
         var padH = Lerp(0, 10, p) * s;
         var padV = Lerp(2, 8, p) * s;
         float textLeft = r.X + padH, textRight = r.Right - padH;
@@ -277,7 +302,8 @@ internal static class WatcherArt
         }
         canvas.Text(title, titleLeft, top, titleRight - titleLeft, titleH, titlePx, TextWeight.Semibold, Argb(0xFFFFFF, ink), align, family, trim: true);
 
-        // The state, then where it happens. The icon's corner stays free.
+        // The state, the subagents at work, then where it happens, as far as they fit. The icon's
+        // corner stays free.
         var (rowLeft, rowRight) = (textLeft, textRight);
         if (source)
         {
@@ -285,39 +311,59 @@ internal static class WatcherArt
             else rowRight -= 14 * s;
         }
         var rowTop = top + titleH + 2 * s;
-        var label = status.Label();
-        var labelW = canvas.Measure(label, statePx, TextWeight.Semibold, family).Width + dpi;
-        if (detail is null || rowRight - rowLeft - labelW < 24 * s)
+        var (label, helpers, shortHelpers) = Watchers.StateLine(session, look.Detailed);
+        float Wide(string text, TextWeight weight) => canvas.Measure(text, statePx, weight, family).Width + dpi;
+        var dotW = canvas.Measure("·", statePx, TextWeight.Bold, family).Width + 8 * s;
+        var used = Wide(label, TextWeight.Semibold);
+        var parts = new List<(string Text, float Width, TextWeight Weight, uint Ink)> { (label, used, TextWeight.Semibold, Argb(color, 0.9f * ink)) };
+        void Add(string? text, TextWeight weight, uint inkOf)
         {
-            canvas.Text(label, rowLeft, rowTop, rowRight - rowLeft, stateH, statePx, TextWeight.Semibold, Argb(color, 0.9f * ink), align, family, trim: true);
+            var room = rowRight - rowLeft - used - dotW;
+            if (text is null || room < 16 * s) return;
+            var width = MathF.Min(room, Wide(text, weight));
+            parts.Add((text, width, weight, inkOf));
+            used += dotW + width;
+        }
+        if (shortHelpers is not null && Wide(helpers!, TextWeight.Semibold) > rowRight - rowLeft - used - dotW) helpers = shortHelpers;
+        Add(helpers, TextWeight.Semibold, Argb(helper, 0.9f * ink));
+        Add(detail, TextWeight.Regular, Argb(0xFFFFFF, 0.55f * ink));
+        if (parts.Count == 1)
+        {
+            canvas.Text(label, rowLeft, rowTop, rowRight - rowLeft, stateH, statePx, TextWeight.Semibold, parts[0].Ink, align, family, trim: true);
             return;
         }
-        var dotW = canvas.Measure("·", statePx, TextWeight.Bold, family).Width + 8 * s;
-        var room = rowRight - rowLeft - labelW - dotW;
-        var detailW = MathF.Min(room, canvas.Measure(detail, statePx, TextWeight.Regular, family).Width + 2 * dpi);
-        var x0 = look.LeftSide ? rowRight - labelW - dotW - detailW : rowLeft;
-        canvas.Text(label, x0, rowTop, labelW, stateH, statePx, TextWeight.Semibold, Argb(color, 0.9f * ink), 0, family);
-        canvas.Text("·", x0 + labelW, rowTop, dotW, stateH, statePx, TextWeight.Bold, Argb(0xFFFFFF, 0.3f * ink), 1, family);
-        canvas.Text(detail, x0 + labelW + dotW, rowTop, detailW, stateH, statePx, TextWeight.Regular, Argb(0xFFFFFF, 0.55f * ink), 0, family, trim: true);
+        var at = look.LeftSide ? rowRight - used : rowLeft;
+        for (var i = 0; i < parts.Count; i++)
+        {
+            if (i > 0)
+            {
+                canvas.Text("·", at, rowTop, dotW, stateH, statePx, TextWeight.Bold, Argb(0xFFFFFF, 0.3f * ink), 1, family);
+                at += dotW;
+            }
+            canvas.Text(parts[i].Text, at, rowTop, parts[i].Width, stateH, statePx, parts[i].Weight, parts[i].Ink, 0, family, trim: parts[i].Width < Wide(parts[i].Text, parts[i].Weight));
+            at += parts[i].Width;
+        }
     }
 
-    /// Sample sessions for the preview in Settings and the snapshots: one of each state.
+    /// Sample sessions for the preview in Settings and the snapshots: one of each state, two of them
+    /// with subagents at work (one goes on by itself meanwhile, one waits for them).
     public static IReadOnlyList<WatcherCard> Samples(bool accounts = false)
     {
         var now = DateTimeOffset.Now;
-        WatcherCard One(string id, string folder, SessionState state, string branch, string? title, double context, SessionSource source, uint? account = null) =>
+        WatcherCard One(string id, string folder, SessionState state, string branch, string? title, double context, SessionSource source, uint? account = null, params string[] subagents) =>
             new(new WatchedSession(id, @"C:\code\" + folder, state, now, now.AddMinutes(-30))
             {
                 GitBranch = branch, Title = title, Source = source, Model = "claude-opus-5-5",
                 ContextTokens = context > 0 ? (int)(context * 200_000) : null, ContextMax = context > 0 ? 200_000 : null,
+                Subagents = subagents,
             }, accounts ? account ?? ClawdColors.Coral : null);
         return
         [
-            One("s-web", "web-app", SessionState.Thinking, "feature/checkout", "Rework the checkout flow", 0.42, SessionSource.Editor),
+            One("s-web", "web-app", SessionState.Thinking, "feature/checkout", "Rework the checkout flow", 0.42, SessionSource.Editor, null, "Explore", "Explore"),
             One("s-api", "api-server", SessionState.ToolExec, "main", "Add rate limiting", 0.71, SessionSource.Terminal, ClawdColors.Others[0]),
             One("s-infra", "infra", SessionState.Waiting, "fix/dns", null, 0.18, SessionSource.Terminal),
             One("s-docs", "docs", SessionState.Idle, "main", "Write the release notes", 0.9, SessionSource.Editor, ClawdColors.Others[0]),
-            One("s-data", "data-pipeline", SessionState.Subagent, "main", null, 0.55, SessionSource.Terminal),
+            One("s-data", "data-pipeline", SessionState.Subagent, "main", null, 0.55, SessionSource.Terminal, null, "Explore"),
             One("s-mobile", "mobile", SessionState.Compacting, "release/2.4", null, 0, SessionSource.Unknown),
         ];
     }

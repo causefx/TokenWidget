@@ -89,7 +89,7 @@ public sealed class AgentWatch(AppModel model, DispatcherQueue ui)
         else if (!App.IsTestRun) KeepAwake.Set(false);
 
         // The same sessions in the same states change nothing on screen.
-        var key = string.Join("\n", sessions.Select(s => $"{s.Id}|{s.Pid}|{s.State}|{s.GitBranch}|{s.UserName}|{s.Title}|{s.ProjectPath}|{s.ContextTokens}|{s.ContextMax}|{s.Account}"));
+        var key = string.Join("\n", sessions.Select(s => $"{s.Id}|{s.Pid}|{s.State}|{s.GitBranch}|{s.UserName}|{s.Title}|{s.ProjectPath}|{s.ContextTokens}|{s.ContextMax}|{s.Account}|{string.Join(',', s.Subagents)}"));
         if (key == _last) return sessions;
         if (StatesOf(key) != StatesOf(_last)) AgentLog.Line($"WATCHERS {sessions.Count} session(s): {string.Join(", ", sessions.Select(s => $"{s.ProjectName} {s.State}"))}");
         _last = key;

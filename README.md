@@ -35,8 +35,9 @@ settings stay in `%LOCALAPPDATA%\TokenWidget`; delete that folder too to remove 
   sweating and panicking near your limits, asleep until a limit resets, puzzled when the sign-in is gone.
 - **Agent watchers**: a small bar at the edge of the screen for each running Claude Code session, in
   a terminal or in VS Code, Cursor or Windsurf, colored by what it does: thinking, executing, waiting
-  for you, done. Point at them and they open into cards; click one to jump to its terminal or
-  editor, right-click to open its folder, copy its path or hide it. Frost or Neon, either edge, four sizes.
+  for you, done. A session's subagents show as small marks beside its bar, one each. Point at the
+  bars and they open into cards; click one to jump to its terminal or editor, right-click to open its
+  folder, copy its path or hide it. Frost or Neon, either edge, four sizes.
 - **Widgets board** (Win+W): a Claude usage widget in three sizes.
 - **Colors**: presets from TokenEater or your own, and the warning and critical levels.
 

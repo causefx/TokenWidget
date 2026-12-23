@@ -393,12 +393,15 @@ public static class Snapshot
     /// The agent watchers float at the edge of the screen, outside the window: sample sessions, one in
     /// each state, on a desktop-colored sheet. Frost at rest, open, open with the pointer on the third
     /// card, and open in simple mode; Neon at rest and open; on the left edge with project and branch;
-    /// with conversation titles and two accounts' dots; and Frost open at 150 %.
+    /// with conversation titles and two accounts' dots; Frost open at 150 %; and one to six subagents,
+    /// at rest and open, in both styles and on the left edge.
     private static void WriteWatcherSheet(bool dark, string path)
     {
         var frost = WatcherLook.Default;
         var neon = frost with { Style = WatcherStyle.Neon };
         var plain = WatcherArt.Samples();
+        int[] counts = [1, 2, 3, 0, 6, 4];
+        WatcherCard[] helped = [.. plain.Select((c, i) => c with { Session = c.Session with { Subagents = [.. Enumerable.Repeat("general-purpose", counts[i])] } })];
         PixelCanvas[] strips =
         [
             WatcherArt.Still(plain, frost, 1, 0),
@@ -410,6 +413,12 @@ public static class Snapshot
             WatcherArt.Still(plain, frost with { LeftSide = true, Titles = WatcherTitles.ProjectAndBranch }, 1, WatcherArt.OpenProximity),
             WatcherArt.Still(WatcherArt.Samples(accounts: true), frost with { Titles = WatcherTitles.SessionTitle }, 1, WatcherArt.OpenProximity),
             WatcherArt.Still(plain, frost, 1.5f, WatcherArt.OpenProximity),
+            WatcherArt.Still(helped, frost, 1, 0),
+            WatcherArt.Still(helped, frost, 1, WatcherArt.OpenProximity, under: 1),
+            WatcherArt.Still(helped, neon, 1, 0),
+            WatcherArt.Still(helped, neon, 1, WatcherArt.OpenProximity, under: 1),
+            WatcherArt.Still(helped, frost with { LeftSide = true, Titles = WatcherTitles.ProjectAndBranch }, 1, WatcherArt.OpenProximity, under: 1),
+            WatcherArt.Still(helped, frost, 2, 0),
         ];
         using var sheet = new PixelCanvas(16 + strips.Sum(s => s.Width + 16), 32 + strips.Max(s => s.Height));
         sheet.Clear(dark ? 0xFF202020u : 0xFFE4E4E4u);

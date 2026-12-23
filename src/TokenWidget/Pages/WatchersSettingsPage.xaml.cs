@@ -98,5 +98,19 @@ public sealed partial class WatchersSettingsPage : Page
             row.Children.Add(new TextBlock { Text = status.Explain(), Style = (Style)Resources["LegendNoteStyle"] });
             LegendPanel.Children.Add(row);
         }
+
+        // The marks beside a bar, drawn as they are there: a short column, one each.
+        var marks = new StackPanel { Width = Space.Sm, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        for (var i = 0; i < 2; i++)
+            marks.Children.Add(new Rectangle
+            {
+                Width = 4, Height = 6, RadiusX = 2, RadiusY = 2, HorizontalAlignment = HorizontalAlignment.Center,
+                Fill = new SolidColorBrush(UsageColors.ToColor(WatcherArt.Color(WatcherStatus.Subagent, look.Style))),
+            });
+        var marksRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = Space.Sm };
+        marksRow.Children.Add(marks);
+        marksRow.Children.Add(new TextBlock { Text = "Marks beside a bar", Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] });
+        marksRow.Children.Add(new TextBlock { Text = $"One for each subagent at work, up to {WatcherArt.MaxMarks}", Style = (Style)Resources["LegendNoteStyle"] });
+        LegendPanel.Children.Add(marksRow);
     }
 }

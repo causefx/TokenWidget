@@ -56,7 +56,7 @@
                                     <StackPanel x:Name="LegendPanel" Spacing="{StaticResource SpaceXs}" />
                                 </StackPanel>
                             </toolkit:SettingsCard>
-                            <toolkit:SettingsCard Description="Thinking, executing, subagent and compacting each have a color. Off: one color for a session at work." Header="Say what a working session does">
+                            <toolkit:SettingsCard Description="Thinking, executing, waiting for subagents and compacting each have a color. Off: one color for a session at work." Header="Say what a working session does">
                                 <ToggleSwitch x:Name="DetailedSwitch" Toggled="OnToggled" />
                             </toolkit:SettingsCard>
                             <toolkit:SettingsCard Description="A name given with /rename always comes first." Header="Card title">

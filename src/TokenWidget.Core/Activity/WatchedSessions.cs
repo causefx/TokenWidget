@@ -37,6 +37,9 @@ public sealed record WatchedSession(string Id, string ProjectPath, SessionState 
     /// The prompt's size at the last answer (input + cache), and the model's window.
     public int? ContextTokens { get; init; }
     public int? ContextMax { get; init; }
+    /// The kind of each subagent at work for the session ("Explore", "general-purpose"), the longest
+    /// running first; "" for one whose kind is not known. Empty: none.
+    public IReadOnlyList<string> Subagents { get; init; } = [];
 
     public string ProjectName
     {
@@ -98,9 +101,21 @@ public static class Watchers
         WatcherStatus.Working => "At work",
         WatcherStatus.Thinking => "The model is on it",
         WatcherStatus.Executing => "Runs a tool",
-        WatcherStatus.Subagent => "A subagent is at work",
+        WatcherStatus.Subagent => "Waits for its subagents",
         _ => "Summarizes a long conversation",
     };
+
+    /// The state on a card's second line, with the subagents at work: how many, next to what the
+    /// session itself does, or as the state when it only waits for them (a single one by its kind).
+    /// Short: the same count for a card with no room.
+    public static (string Label, string? Subagents, string? Short) StateLine(WatchedSession session, bool detailed)
+    {
+        var status = Status(session.State, detailed);
+        var count = session.Subagents.Count;
+        if (count == 0) return (status.Label(), null, null);
+        if (status == WatcherStatus.Subagent) return count == 1 ? (status.Label(), session.Subagents[0] is { Length: > 0 } kind ? kind : null, null) : ($"{count} subagents", null, null);
+        return (status.Label(), count == 1 ? "1 subagent" : $"{count} subagents", $"+{count}");
+    }
 
     /// A card's two lines: its title, and what follows the state on the second line (null: nothing).
     public static (string Title, string? Detail) Lines(WatchedSession session, WatcherTitles titles)
@@ -408,8 +423,11 @@ public sealed record SessionRoot(string ProjectsFolder, string SessionsFolder, s
 /// processStarted: when the process with a pid started, or null when no such process runs.
 public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, string? askFolder)
 {
-    /// A helper file written this lately means its work is under way (a subagent, or compacting).
+    /// A compaction's log written this lately means it is under way.
     public static readonly TimeSpan HelperFresh = TimeSpan.FromSeconds(15);
+    /// A subagent that never said it finished counts as at work until its log has been quiet this
+    /// long: it was cut off (its session closed, the PC restarted), or runs one very long tool.
+    public static readonly TimeSpan SubagentQuiet = TimeSpan.FromMinutes(10);
 
     private sealed class Tail
     {
@@ -421,6 +439,7 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
 
     private readonly Dictionary<string, Tail> _tails = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (long Length, long Modified, TurnPoint? Point)> _helpers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (long Modified, string Kind, bool Finished)> _kinds = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (string? Path, DateTimeOffset Looked)> _transcripts = new(StringComparer.OrdinalIgnoreCase);
 
     public IReadOnlyList<WatchedSession> Scan(IReadOnlyList<SessionRoot> roots, DateTimeOffset now)
@@ -450,11 +469,14 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
                 }
                 var info = tail?.Info;
                 var asked = asks.TryGetValue(entry.SessionId, out var at) ? at : (DateTimeOffset?)null;
-                var helpers = path is null ? default : Helpers(path, entry.SessionId, asked, now, liveHelpers);
-                var state = Resolve(info, entry.Status, entry.StatusAt, asked, helpers.Answered, helpers.Compacting, helpers.Subagent, now);
+                var helpers = path is null ? Helping.None : Helpers(path, entry, asked, now, liveHelpers);
+                var state = Resolve(info, entry.Status, entry.StatusAt, asked, helpers.Answered, helpers.Compacting, helpers.Subagents.Count > 0, now);
                 var folder = entry.Cwd ?? info?.Cwd ?? "";
                 var started = entry.StartedAt ?? entry.ProcessStart ?? written ?? now;
-                sessions.Add(new WatchedSession(entry.SessionId, folder, state, written ?? entry.StatusAt ?? started, started)
+                // Subagents write to their own logs: a session waiting for them is not a silent one.
+                var last = written ?? entry.StatusAt ?? started;
+                if (helpers.LastWrite is { } inner && inner > last) last = inner;
+                sessions.Add(new WatchedSession(entry.SessionId, folder, state, last, started)
                 {
                     Account = root.Account,
                     Pid = entry.Pid,
@@ -467,12 +489,14 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
                     Source = Watchers.SourceOf(entry.Entrypoint),
                     ContextTokens = info?.ContextTokens,
                     ContextMax = info?.ContextTokens is null ? null : tail!.Large || (info.Model?.Contains("[1m]", StringComparison.OrdinalIgnoreCase) ?? false) ? 1_000_000 : 200_000,
+                    Subagents = helpers.Subagents,
                 });
             }
         }
 
         foreach (var gone in _tails.Keys.Where(k => !liveTails.Contains(k)).ToList()) _tails.Remove(gone);
         foreach (var gone in _helpers.Keys.Where(k => !liveHelpers.Contains(k)).ToList()) _helpers.Remove(gone);
+        foreach (var gone in _kinds.Keys.Where(k => !liveHelpers.Contains(k)).ToList()) _kinds.Remove(gone);
         foreach (var gone in _transcripts.Keys.Where(k => !ids.Contains(k)).ToList()) _transcripts.Remove(gone);
         sessions.Sort((a, b) => a.StartedAt != b.StartedAt ? a.StartedAt.CompareTo(b.StartedAt) : string.CompareOrdinal(a.Id, b.Id));
         return sessions;
@@ -481,7 +505,8 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
     /// One session's state from everything known about it. The end of its log gives the detail
     /// (thinking, a tool, a subagent); the approval hook says a permission prompt is open, which the
     /// log can't; Claude Code's own "busy" or "idle" settles what the log leaves open (a turn stopped
-    /// with Esc, a prompt just sent).
+    /// with Esc, a prompt just sent). A turn that ended while a subagent still runs (one started in
+    /// the background) is not done: Claude Code goes on by itself when the subagent reports back.
     public static SessionState Resolve(SessionTailInfo? tail, string? status, DateTimeOffset? statusAt, DateTimeOffset? asked,
         DateTimeOffset? answered, bool compacting, bool subagent, DateTimeOffset now)
     {
@@ -506,7 +531,7 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
         }
 
         if (state == SessionState.Thinking && compacting) state = SessionState.Compacting;
-        if (state == SessionState.ToolExec && subagent) state = SessionState.Subagent;
+        if (state is SessionState.ToolExec or SessionState.Idle && subagent) state = SessionState.Subagent;
         return state;
     }
 
@@ -590,24 +615,43 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
         return (tail, written);
     }
 
-    /// The session's helper logs in "<session id>\subagents": a subagent or a compaction written to
-    /// lately is under way, and a turn line newer than a permission prompt means it was answered there.
-    private (bool Compacting, bool Subagent, DateTimeOffset? Answered) Helpers(string transcript, string session, DateTimeOffset? asked, DateTimeOffset now, HashSet<string> live)
+    /// What a session's helpers are up to: compacting, its subagents at work (their kinds), when a
+    /// permission prompt was answered in one, and when one at work last wrote to its log.
+    private sealed record Helping(bool Compacting, IReadOnlyList<string> Subagents, DateTimeOffset? Answered, DateTimeOffset? LastWrite)
     {
-        var folder = Path.Combine(Path.GetDirectoryName(transcript)!, session, "subagents");
+        public static readonly Helping None = new(false, [], null, null);
+    }
+
+    /// The session's helper logs in "<session id>\subagents". Next to each subagent's log Claude Code
+    /// keeps "agent-<id>.meta.json" with its kind, and "finished": true once it is done, so the ones
+    /// without it are at work, unless the log itself ends the turn or went quiet. A turn line newer
+    /// than a permission prompt means the prompt was answered there. Only logs written lately are looked at.
+    private Helping Helpers(string transcript, SessionEntry entry, DateTimeOffset? asked, DateTimeOffset now, HashSet<string> live)
+    {
+        var folder = Path.Combine(Path.GetDirectoryName(transcript)!, entry.SessionId, "subagents");
         var compacting = false;
-        var subagent = false;
-        DateTimeOffset? answered = null;
+        var working = new List<(DateTime Since, string Kind)>();
+        DateTimeOffset? answered = null, last = null;
         try
         {
-            if (!Directory.Exists(folder)) return default;
+            if (!Directory.Exists(folder)) return Helping.None;
             foreach (var file in new DirectoryInfo(folder).EnumerateFiles("agent-*.jsonl"))
             {
                 var written = new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero);
-                if (now - written < HelperFresh)
+                var quiet = now - written;
+                var compaction = file.Name.StartsWith("agent-acompact-", StringComparison.OrdinalIgnoreCase);
+                if (compaction && quiet < HelperFresh) compacting = true;
+
+                // One from before this process started went with the process that ran it.
+                if (!compaction && quiet < SubagentQuiet && (entry.ProcessStart is not { } start || written >= start))
                 {
-                    if (file.Name.StartsWith("agent-acompact-", StringComparison.OrdinalIgnoreCase)) compacting = true;
-                    else subagent = true;
+                    live.Add(file.FullName);
+                    var (kind, finished) = KindOf(file);
+                    if (!finished && HelperPoint(file)?.Phase != TurnPhase.Done)
+                    {
+                        working.Add((file.CreationTimeUtc, kind));
+                        if (last is null || written > last) last = written;
+                    }
                 }
                 if (asked is not { } ask || written < ask) continue;
                 live.Add(file.FullName);
@@ -616,7 +660,32 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
-        return (compacting, subagent, answered);
+        return new Helping(compacting, [.. working.OrderBy(w => w.Since).Select(w => w.Kind)], answered, last);
+    }
+
+    /// A subagent's kind, and whether Claude Code marked it finished, from the file next to its log.
+    /// One given another message after it finished writes to its log again: it is at work once more.
+    private (string Kind, bool Finished) KindOf(FileInfo log)
+    {
+        const string unknown = "";
+        try
+        {
+            var meta = new FileInfo(Path.ChangeExtension(log.FullName, ".meta.json"));
+            if (!meta.Exists) return (unknown, false);
+            var modified = meta.LastWriteTimeUtc.Ticks;
+            if (!_kinds.TryGetValue(log.FullName, out var known) || known.Modified != modified)
+            {
+                using var stream = new FileStream(meta.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var doc = JsonDocument.Parse(stream);
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object) return (unknown, false);
+                var kind = root.TryGetProperty("agentType", out var type) && type.ValueKind == JsonValueKind.String && type.GetString() is { Length: > 0 } name ? name : unknown;
+                known = _kinds[log.FullName] = (modified, kind, root.TryGetProperty("finished", out var done) && done.ValueKind == JsonValueKind.True);
+            }
+            return (known.Kind, known.Finished && log.LastWriteTimeUtc - meta.LastWriteTimeUtc < TimeSpan.FromSeconds(2));
+        }
+        catch (IOException) { return (unknown, false); }
+        catch (JsonException) { return (unknown, false); }   // being written
     }
 
     private TurnPoint? HelperPoint(FileInfo file)
@@ -631,7 +700,7 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
             var buffer = new byte[take];
             stream.Seek(stream.Length - take, SeekOrigin.Begin);
             stream.ReadExactly(buffer);
-            point = SessionLog.Last(buffer);
+            point = SessionLog.Last(buffer, subagent: true);
         }
         catch (IOException) { return was.Point; }
         catch (UnauthorizedAccessException) { return null; }
