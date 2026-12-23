@@ -50,6 +50,39 @@ public class SessionTailTests
         Assert.Equal(SessionState.Thinking, Read(Prompt("go", T.AddSeconds(-2)), Answer("", T))!.State);
     }
 
+    /// One answer's calls and their results, with the ids Claude Code gives them.
+    private static string Call(string answer, string id, string name, DateTimeOffset at) =>
+        Tool(name, at).Replace("\"message\":{", $"\"message\":{{\"id\":\"{answer}\",").Replace("\"type\":\"tool_use\",", $"\"type\":\"tool_use\",\"id\":\"{id}\",");
+    private static string Result(string id, DateTimeOffset at) => ToolResult(at).Replace("t1", id);
+
+    [Fact]
+    public void AResultDoesNotEndTheWaitWhileOtherCallsOfTheSameAnswerRun()
+    {
+        string[] both = [Prompt("go", T.AddSeconds(-90)), Call("m1", "a", "Agent", T.AddSeconds(-60)), Call("m1", "b", "Agent", T.AddSeconds(-59)), Bookkeeping];
+        Assert.Equal(SessionState.Subagent, Read(both)!.State);
+        // The first one is back: still waiting for the second.
+        var one = Read([.. both, Result("a", T.AddSeconds(-20))])!;
+        Assert.Equal(SessionState.Subagent, one.State);
+        Assert.Equal(T.AddSeconds(-20), one.At);
+        // Both are: now the model is on it.
+        Assert.Equal(SessionState.Thinking, Read([.. both, Result("a", T.AddSeconds(-20)), Result("b", T)])!.State);
+
+        // A result can come in before the answer's next call is written.
+        string[] mixed = [Prompt("go", T.AddSeconds(-90)), Call("m1", "a", "Bash", T.AddSeconds(-60)), Result("a", T.AddSeconds(-58)), Call("m1", "b", "Agent", T.AddSeconds(-57)), Call("m1", "c", "Bash", T.AddSeconds(-56))];
+        Assert.Equal(SessionState.Subagent, Read(mixed)!.State);
+        Assert.Equal(SessionState.ToolExec, Read([.. mixed, Result("b", T)])!.State);
+        // A question among them waits for you.
+        Assert.Equal(SessionState.Waiting, Read([.. mixed, Call("m1", "d", "AskUserQuestion", T.AddSeconds(-55)), Result("b", T)])!.State);
+        // A call of an earlier answer never got its result: long over.
+        Assert.Equal(SessionState.Thinking, Read([Call("m1", "a", "Agent", T.AddSeconds(-60)), Call("m2", "b", "Bash", T.AddSeconds(-30)), Result("b", T)])!.State);
+        // Stopped with Esc.
+        Assert.Equal(SessionState.Idle, Read([.. both, Prompt("[Request interrupted by user]", T)])!.State);
+
+        // A piece that begins inside the answer says so: its other calls may be further back.
+        Assert.True(Read(Result("a", T))!.Cut);
+        Assert.False(one.Cut);
+    }
+
     [Fact]
     public void AnInterruptedTurnIsDoneAndALocalCommandSaysNothing()
     {
@@ -154,7 +187,8 @@ public class WatcherRuleTests
     public void HelperLogsSayCompactingAndSubagent()
     {
         Assert.Equal(SessionState.Compacting, SessionMonitor.Resolve(Tail(SessionState.Thinking, T), "busy", T, null, null, compacting: true, subagent: false, T));
-        Assert.Equal(SessionState.Subagent, SessionMonitor.Resolve(Tail(SessionState.ToolExec, T), "busy", T, null, null, compacting: false, subagent: true, T));
+        // It runs a tool itself while a subagent works in the background.
+        Assert.Equal(SessionState.ToolExec, SessionMonitor.Resolve(Tail(SessionState.ToolExec, T), "busy", T, null, null, compacting: false, subagent: true, T));
         Assert.Equal(SessionState.Idle, SessionMonitor.Resolve(Tail(SessionState.Idle, T), "idle", T, null, null, compacting: true, subagent: false, T));
         // The turn ended with a subagent still at work in the background: not done yet.
         Assert.Equal(SessionState.Subagent, SessionMonitor.Resolve(Tail(SessionState.Idle, T), "idle", T, null, null, compacting: false, subagent: true, T));

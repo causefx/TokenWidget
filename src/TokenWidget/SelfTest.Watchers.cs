@@ -47,6 +47,31 @@ public static partial class SelfTest
             helped.Subagents is ["Explore"] && helped.State == SessionState.Thinking && shownHelpers is ["Explore"] && alone.Subagents.Count == 0,
             $"{string.Join(",", helped.Subagents)} -> {alone.Subagents.Count}");
 
+        // T3 Code runs a delegated task as a session of its own: a mark on its parent, not another bar.
+        var t3Entry = Path.Combine(AgentWatch.SeedSessionsFolder, "4103.json");
+        var t3Saved = File.ReadAllText(t3Entry);
+        File.WriteAllText(t3Entry, t3Saved.Replace("\"cli\"", "\"t3-code\""));
+        using (var t3 = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={AppPaths.T3Code};Pooling=False"))
+        {
+            t3.Open();
+            using var command = t3.CreateCommand();
+            command.CommandText = """
+                CREATE TABLE orchestration_v2_projection_provider_threads (thread_id TEXT, payload_json TEXT);
+                CREATE TABLE orchestration_v2_projection_subagents (subagent_id TEXT, thread_id TEXT, child_thread_id TEXT, origin TEXT, status TEXT, completed_at TEXT);
+                INSERT INTO orchestration_v2_projection_provider_threads VALUES ('p', '{"nativeThreadRef":{"nativeId":"today-infra"}}'), ('c', '{"nativeThreadRef":{"nativeId":"today-api"}}');
+                INSERT INTO orchestration_v2_projection_subagents VALUES ('1', 'p', 'c', 'app_owned', 'running', NULL);
+                """;
+            command.ExecuteNonQuery();
+        }
+        var delegated = App.Agents.Check();
+        File.Delete(AppPaths.T3Code);
+        File.WriteAllText(t3Entry, t3Saved);
+        var apart = App.Agents.Check();
+        Check("a session T3 Code started for another is a mark on that one's bar",
+            AppPaths.T3Code.StartsWith(temp, StringComparison.OrdinalIgnoreCase) && apart.Count == 3
+            && delegated is [{ Id: "today-infra", State: SessionState.Subagent, Subagents: [T3CodeThreads.Kind] }, { Id: "today-web", Subagents.Count: 0 }],
+            string.Join(", ", delegated.Select(s => $"{s.Id} {s.State} {string.Join("+", s.Subagents)}")));
+
         // Hidden from its menu, a session stays off the strip until it ends; its folder's next one shows.
         var entry = Path.Combine(AgentWatch.SeedSessionsFolder, "4102.json");
         var saved = File.ReadAllText(entry);

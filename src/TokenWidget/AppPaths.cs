@@ -32,6 +32,10 @@ public static class AppPaths
     /// Where Claude Code's approval hook drops a file when a permission prompt opens (ApprovalHook).
     public static string Asking => IsOverridden ? Store + ".asking" : Path.Combine(Folder, "Asking");
 
+    /// T3 Code's own database, read only: which sessions it started for which (T3CodeThreads). Test
+    /// runs look next to their store, never at the real one.
+    public static string T3Code => IsOverridden ? Store + ".t3.sqlite" : Core.Activity.T3CodeThreads.DefaultDatabase;
+
     /// Claude Code's user settings, where the approval hook goes: one per account, since Claude Code
     /// started with CLAUDE_CONFIG_DIR reads that folder's. Test runs use their own copy, or none.
     public static IReadOnlyList<string> ClaudeSettings =>

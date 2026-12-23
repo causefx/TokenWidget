@@ -14,12 +14,14 @@ namespace TokenWidget;
 /// seeded session as running, since its process is made up.
 public sealed class AgentWatch(AppModel model, DispatcherQueue ui)
 {
-    private readonly SessionMonitor _monitor = new(App.IsTestRun ? _ => DateTimeOffset.UnixEpoch : Processes.Started, AppPaths.Asking);
+    private static readonly T3CodeThreads T3 = new(AppPaths.T3Code);
+    private readonly SessionMonitor _monitor = new(App.IsTestRun ? _ => DateTimeOffset.UnixEpoch : Processes.Started, AppPaths.Asking, T3);
     private readonly SemaphoreSlim _poke = new(0, 1);
     private readonly Lock _gate = new();
     /// Sessions hidden from their card's menu, until they end. Never saved.
     private readonly HashSet<string> _hidden = new(StringComparer.OrdinalIgnoreCase);
     private string _last = "";
+    private string? _t3Problem;
 
     /// A session counts as at work for keeping the PC awake until its log has been quiet this long:
     /// long enough for a slow build, short enough that a prompt nobody answers lets the PC sleep.
@@ -83,6 +85,8 @@ public sealed class AgentWatch(AppModel model, DispatcherQueue ui)
                 _hidden.IntersectWith(found.Select(s => s.Id));
                 sessions = _hidden.Count == 0 ? found : [.. found.Where(s => !_hidden.Contains(s.Id))];
             }
+            // An update of T3 Code can change its database: say so once, and go on without it.
+            if (T3.Problem != _t3Problem && (_t3Problem = T3.Problem) is { } problem) AgentLog.Line($"WATCHERS T3 Code's threads could not be read: {problem}");
             if (!App.IsTestRun)
                 KeepAwake.Set(Prefs.Current.WatchersKeepAwake && found.Any(s => s.State.IsWorking() && now - s.LastUpdate < SilenceLimit));
         }

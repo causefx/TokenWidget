@@ -71,7 +71,9 @@ counts per answer (time, folder, model, tokens), never the text, and sends nothi
 what the API would charge at list prices, worked out on your PC.
 
 The agent watchers read Claude Code's list of running sessions (`%USERPROFILE%\.claude\sessions`)
-and the ends of their logs for what each one does, never the conversation, and send nothing.
+and the ends of their logs for what each one does, never the conversation, and send nothing. While
+T3 Code runs sessions, they also look up in its local database which session it started for which:
+ids and statuses only, read only.
 
 ## Build it yourself
 

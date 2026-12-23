@@ -144,7 +144,11 @@ public static class Watchers
 
 /// What the end of a session's log says: where the turn stands, the folder and branch, the model,
 /// how full the context is, and the conversation's title. State is null when no line told the turn.
-public sealed record SessionTailInfo(SessionState? State, DateTimeOffset At, string? Cwd, string? GitBranch, string? Model, int? ContextTokens, int MaxContextSeen, string? Title);
+public sealed record SessionTailInfo(SessionState? State, DateTimeOffset At, string? Cwd, string? GitBranch, string? Model, int? ContextTokens, int MaxContextSeen, string? Title)
+{
+    /// The piece began in the middle of the answer whose tool calls are open: a longer one may say more.
+    public bool Cut { get; init; }
+}
 
 /// Reads the end of a session log for its watcher. A port of TokenEater's JSONLParser with what
 /// Claude Code writes today: only line types, stop reasons, tool names, token counts and the title
@@ -167,6 +171,7 @@ public static class SessionTail
         string? cwd = null, branch = null, model = null, title = null;
         int? context = null;
         var maxContext = 0;
+        OpenCalls? calls = null;
 
         var end = tail.Length;
         while (end > 0)
@@ -204,6 +209,7 @@ public static class SessionTail
                     }
                 }
 
+                calls?.Take(type, root, hasMessage ? message : default);
                 if (state is null && DateTimeOffset.TryParse(Text(root, "timestamp"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var lineAt))
                 {
                     var meta = type == "user" && Flag(root, "isMeta");
@@ -218,16 +224,62 @@ public static class SessionTail
                     {
                         var open = found is SessionState.ToolExec or SessionState.Waiting or SessionState.Subagent;
                         (state, at) = heldMeta is { } held && !open ? held : (found, lineAt);
+                        if (hasMessage && (open || found == SessionState.Thinking))
+                        {
+                            calls = new OpenCalls();
+                            calls.Take(type, root, message);
+                        }
                     }
                 }
             }
             catch (JsonException) { continue; }
-            if (state is not null && context is not null && cwd is not null) break;
+            if (state is not null && calls is not { Following: true } && context is not null && cwd is not null) break;
         }
 
         if (state is null && heldMeta is { } only) (state, at) = only;
+        if (calls?.Open is { } waits) state = waits;
         if (state is null && cwd is null && title is null && context is null) return null;
-        return new SessionTailInfo(state, at, cwd, branch, model, context, maxContext, title);
+        return new SessionTailInfo(state, at, cwd, branch, model, context, maxContext, title) { Cut = calls is { Following: true } };
+    }
+
+    /// The tool calls of the last answer that have no result yet, found by walking back from the end
+    /// of the log. One answer can ask for several tools at once, and Claude Code writes each result as
+    /// it comes in: the first one back does not put the model on it while the others still run.
+    private sealed class OpenCalls
+    {
+        private readonly HashSet<string> _results = [];
+        private string? _answer;
+
+        /// Still inside the answer: the next line back may be another of its calls.
+        public bool Following { get; private set; } = true;
+        /// What the open calls make the session: waiting for you, for a subagent, or running a tool.
+        public SessionState? Open { get; private set; }
+
+        public void Take(string type, JsonElement root, JsonElement message)
+        {
+            if (!Following || type is not ("user" or "assistant") || Flag(root, "isMeta")) return;
+            var blocks = message.ValueKind == JsonValueKind.Object && message.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array ? content : default;
+            if (type == "assistant")
+            {
+                var id = message.ValueKind == JsonValueKind.Object ? Text(message, "id") : "";
+                if (id.Length == 0 || _answer is not null && _answer != id) { Following = false; return; }
+                _answer = id;
+            }
+            var results = false;
+            if (blocks.ValueKind == JsonValueKind.Array)
+                foreach (var block in blocks.EnumerateArray())
+                {
+                    if (block.ValueKind != JsonValueKind.Object) continue;
+                    if (Text(block, "type") == "tool_result") { results = true; _results.Add(Text(block, "tool_use_id")); }
+                    else if (type == "assistant" && Text(block, "type") == "tool_use" && Text(block, "id") is { Length: > 0 } call && !_results.Contains(call))
+                        Open = More(Open, StateOfTool(Text(block, "name")));
+                }
+            // A prompt: the turn began here.
+            if (type == "user" && !results) Following = false;
+        }
+
+        private static SessionState More(SessionState? a, SessionState b) =>
+            a is null || b == SessionState.Waiting || b == SessionState.Subagent && a == SessionState.ToolExec ? b : a.Value;
     }
 
     private static bool Wanted(ReadOnlySpan<byte> line)
@@ -258,10 +310,7 @@ public static class SessionTail
                 {
                     case "" or "pause_turn": return SessionState.Thinking;   // still streaming
                     case "tool_use":
-                        var tool = ToolOf(message);
-                        return tool == "AskUserQuestion" ? SessionState.Waiting
-                            : tool is "Task" or "Agent" ? SessionState.Subagent
-                            : SessionState.ToolExec;
+                        return StateOfTool(ToolOf(message));
                     default: return SessionState.Idle;                        // end_turn, stop_sequence, max_tokens, refusal
                 }
             default:    // user
@@ -286,6 +335,13 @@ public static class SessionTail
                 return SessionState.Thinking;
         }
     }
+
+    private static SessionState StateOfTool(string tool) => tool switch
+    {
+        "AskUserQuestion" => SessionState.Waiting,
+        "Task" or "Agent" or "mcp__t3-code__delegate_task" => SessionState.Subagent,
+        _ => SessionState.ToolExec,
+    };
 
     /// The tool an answer asked for. Claude Code writes one line per content block, so it is one.
     private static string ToolOf(JsonElement message)
@@ -421,7 +477,8 @@ public sealed record SessionRoot(string ProjectsFolder, string SessionsFolder, s
 /// changed, and the approval hook's files. Not thread safe: one caller at a time.
 ///
 /// processStarted: when the process with a pid started, or null when no such process runs.
-public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, string? askFolder)
+/// t3: the threads T3 Code started for other threads (null: not looked at).
+public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, string? askFolder, T3CodeThreads? t3 = null)
 {
     /// A compaction's log written this lately means it is under way.
     public static readonly TimeSpan HelperFresh = TimeSpan.FromSeconds(15);
@@ -499,7 +556,7 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
         foreach (var gone in _kinds.Keys.Where(k => !liveHelpers.Contains(k)).ToList()) _kinds.Remove(gone);
         foreach (var gone in _transcripts.Keys.Where(k => !ids.Contains(k)).ToList()) _transcripts.Remove(gone);
         sessions.Sort((a, b) => a.StartedAt != b.StartedAt ? a.StartedAt.CompareTo(b.StartedAt) : string.CompareOrdinal(a.Id, b.Id));
-        return sessions;
+        return t3 is not null && sessions.Any(s => s.Entrypoint == T3CodeThreads.Entrypoint) ? T3CodeThreads.Fold(sessions, t3.Children()) : sessions;
     }
 
     /// One session's state from everything known about it. The end of its log gives the detail
@@ -531,7 +588,7 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
         }
 
         if (state == SessionState.Thinking && compacting) state = SessionState.Compacting;
-        if (state is SessionState.ToolExec or SessionState.Idle && subagent) state = SessionState.Subagent;
+        if (state == SessionState.Idle && subagent) state = SessionState.Subagent;
         return state;
     }
 
@@ -601,7 +658,7 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
                 stream.Seek(stream.Length - take, SeekOrigin.Begin);
                 stream.ReadExactly(buffer);
                 info = SessionTail.Read(buffer);
-                if (info?.State is not null || take == stream.Length || size >= 16L << 20) break;
+                if (info is { State: not null, Cut: false } || take == stream.Length || size >= 16L << 20) break;
             }
             tail.Info = info;
             // The title is repeated through the log but not in every piece: one found stays.
