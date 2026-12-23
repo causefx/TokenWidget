@@ -401,7 +401,7 @@ public static class Snapshot
         var neon = frost with { Style = WatcherStyle.Neon };
         var plain = WatcherArt.Samples();
         int[] counts = [1, 2, 3, 0, 6, 4];
-        WatcherCard[] helped = [.. plain.Select((c, i) => c with { Session = c.Session with { Subagents = [.. Enumerable.Repeat("general-purpose", counts[i])] } })];
+        WatcherCard[] helped = [.. plain.Select((c, i) => c with { Session = c.Session with { Subagents = [.. Enumerable.Repeat(new WatchedSubagent("general-purpose", SessionState.ToolExec), counts[i])] } })];
         PixelCanvas[] strips =
         [
             WatcherArt.Still(plain, frost, 1, 0),

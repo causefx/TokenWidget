@@ -13,10 +13,10 @@ public sealed class T3CodeThreadsTests : IDisposable
     }
 
     private static WatchedSession Session(string id, SessionState state, string account = "", params string[] subagents) =>
-        new(id, @"C:\code\desert-crow", state, T, T) { Entrypoint = T3CodeThreads.Entrypoint, Account = account, Subagents = subagents };
+        new(id, @"C:\code\desert-crow", state, T, T) { Entrypoint = T3CodeThreads.Entrypoint, Account = account, Subagents = [.. subagents.Select(kind => new WatchedSubagent(kind, SessionState.Thinking))] };
 
     private static (string Id, SessionState State, string Subagents)[] Fold(WatchedSession[] sessions, params T3Child[] children) =>
-        [.. T3CodeThreads.Fold(sessions, children).Select(s => (s.Id, s.State, string.Join(",", s.Subagents)))];
+        [.. T3CodeThreads.Fold(sessions, children).Select(s => (s.Id, s.State, string.Join(",", s.Subagents.Select(a => a.Kind))))];
 
     [Fact]
     public void AChildIsAMarkOnItsParentWhileItWorks()
@@ -34,6 +34,9 @@ public sealed class T3CodeThreadsTests : IDisposable
         // Its session is as old as its last line says.
         var folded = T3CodeThreads.Fold([Session("parent", SessionState.Idle), Session("child", SessionState.ToolExec) with { LastUpdate = T.AddMinutes(3) }], [link]);
         Assert.Equal(T.AddMinutes(3), folded[0].LastUpdate);
+        // What it does is on the parent's card; nothing is said while T3 Code alone knows it runs.
+        Assert.Equal(SessionState.ToolExec, Assert.Single(folded[0].Subagents).State);
+        Assert.Null(Assert.Single(T3CodeThreads.Fold([Session("parent", SessionState.Idle), Session("child", SessionState.Idle)], [link])[0].Subagents).State);
     }
 
     [Fact]

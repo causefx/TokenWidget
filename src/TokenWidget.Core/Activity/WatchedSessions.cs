@@ -17,6 +17,15 @@ public enum SessionSource { Unknown, Terminal, Editor }
 /// the branch after the state, or the conversation's title.
 public enum WatcherTitles { BranchFirst, ProjectAndBranch, SessionTitle }
 
+/// A subagent at work for a session. Kind: "Explore", "general-purpose", "T3 Code"; "" when not known.
+/// State: what it is doing; null when nothing says (another provider's agent, one just started).
+public sealed record WatchedSubagent(string Kind, SessionState? State);
+
+/// A card's second line. Subagents: how many work next to what the session itself does. Doing: what
+/// they do, when the session only waits for them, and the Kind of a single one. Short: the count in
+/// fewer letters, for a card with no room for it.
+public readonly record struct StateLine(string Label, string? Subagents = null, string? Short = null, WatcherStatus? Doing = null, string? Kind = null);
+
 /// One live Claude Code session: a running process that Claude Code's registry declares, with what
 /// the end of its log says. Only names, times and counts: no text of the conversation.
 public sealed record WatchedSession(string Id, string ProjectPath, SessionState State, DateTimeOffset LastUpdate, DateTimeOffset StartedAt)
@@ -37,9 +46,8 @@ public sealed record WatchedSession(string Id, string ProjectPath, SessionState 
     /// The prompt's size at the last answer (input + cache), and the model's window.
     public int? ContextTokens { get; init; }
     public int? ContextMax { get; init; }
-    /// The kind of each subagent at work for the session ("Explore", "general-purpose"), the longest
-    /// running first; "" for one whose kind is not known. Empty: none.
-    public IReadOnlyList<string> Subagents { get; init; } = [];
+    /// The subagents at work for the session, the longest running first. Empty: none.
+    public IReadOnlyList<WatchedSubagent> Subagents { get; init; } = [];
 
     public string ProjectName
     {
@@ -106,15 +114,27 @@ public static class Watchers
     };
 
     /// The state on a card's second line, with the subagents at work: how many, next to what the
-    /// session itself does, or as the state when it only waits for them (a single one by its kind).
-    /// Short: the same count for a card with no room.
-    public static (string Label, string? Subagents, string? Short) StateLine(WatchedSession session, bool detailed)
+    /// session itself does, or what they do when it only waits for them.
+    public static StateLine StateLine(WatchedSession session, bool detailed)
     {
         var status = Status(session.State, detailed);
         var count = session.Subagents.Count;
-        if (count == 0) return (status.Label(), null, null);
-        if (status == WatcherStatus.Subagent) return count == 1 ? (status.Label(), session.Subagents[0] is { Length: > 0 } kind ? kind : null, null) : ($"{count} subagents", null, null);
-        return (status.Label(), count == 1 ? "1 subagent" : $"{count} subagents", $"+{count}");
+        if (count == 0) return new(status.Label());
+        var many = count == 1 ? "1 subagent" : $"{count} subagents";
+        if (status != WatcherStatus.Subagent) return new(status.Label(), many, $"+{count}");
+        var single = count == 1 ? session.Subagents[0].Kind : "";
+        return new(count == 1 ? status.Label() : many, Short: count == 1 ? null : $"{count} agents", Doing: Doing(session.Subagents), Kind: single.Length > 0 ? single : null);
+    }
+
+    /// What subagents do together: the one thing they all do, or just "working" when they differ. One
+    /// that waits for subagents of its own says nothing next to those. Null: nothing is known of any.
+    private static WatcherStatus? Doing(IReadOnlyList<WatchedSubagent> subagents)
+    {
+        var states = subagents.Select(s => s.State).Distinct().ToList();
+        if (states.Count > 1) states.Remove(SessionState.Subagent);
+        return states is not [var only] ? WatcherStatus.Working
+            : only is null ? null
+            : only == SessionState.Subagent ? WatcherStatus.Working : Status(only.Value, detailed: true);
     }
 
     /// A card's two lines: its title, and what follows the state on the second line (null: nothing).
@@ -162,8 +182,9 @@ public static class SessionTail
     ];
 
     /// The first line of the piece may be cut and the last one still being written: lines that don't
-    /// parse are skipped. Null when nothing in the piece says anything.
-    public static SessionTailInfo? Read(ReadOnlySpan<byte> tail)
+    /// parse are skipped. Null when nothing in the piece says anything. subagent: the piece is a
+    /// subagent's own log, where Claude Code marks every line as a sidechain.
+    public static SessionTailInfo? Read(ReadOnlySpan<byte> tail, bool subagent = false)
     {
         SessionState? state = null;
         DateTimeOffset at = default;
@@ -190,7 +211,7 @@ public static class SessionTail
                 if (type == "ai-title") { title ??= NotEmpty(Text(root, "aiTitle")); continue; }
                 if (type == "custom-title") { title ??= NotEmpty(Text(root, "customTitle")); continue; }
                 if (type is not ("assistant" or "user" or "system" or "progress")) continue;
-                if (Flag(root, "isSidechain")) continue;
+                if (!subagent && Flag(root, "isSidechain")) continue;
 
                 if (cwd is null && Text(root, "sessionId").Length > 0 && Text(root, "cwd") is { Length: > 0 } folder)
                 {
@@ -495,7 +516,7 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
     }
 
     private readonly Dictionary<string, Tail> _tails = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, (long Length, long Modified, TurnPoint? Point)> _helpers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (long Length, long Modified, SessionTailInfo? Info)> _helpers = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (long Modified, string Kind, bool Finished)> _kinds = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (string? Path, DateTimeOffset Looked)> _transcripts = new(StringComparer.OrdinalIgnoreCase);
 
@@ -672,9 +693,9 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
         return (tail, written);
     }
 
-    /// What a session's helpers are up to: compacting, its subagents at work (their kinds), when a
+    /// What a session's helpers are up to: compacting, its subagents at work, when a
     /// permission prompt was answered in one, and when one at work last wrote to its log.
-    private sealed record Helping(bool Compacting, IReadOnlyList<string> Subagents, DateTimeOffset? Answered, DateTimeOffset? LastWrite)
+    private sealed record Helping(bool Compacting, IReadOnlyList<WatchedSubagent> Subagents, DateTimeOffset? Answered, DateTimeOffset? LastWrite)
     {
         public static readonly Helping None = new(false, [], null, null);
     }
@@ -687,7 +708,7 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
     {
         var folder = Path.Combine(Path.GetDirectoryName(transcript)!, entry.SessionId, "subagents");
         var compacting = false;
-        var working = new List<(DateTime Since, string Kind)>();
+        var working = new List<(DateTime Since, WatchedSubagent Subagent)>();
         DateTimeOffset? answered = null, last = null;
         try
         {
@@ -704,20 +725,20 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
                 {
                     live.Add(file.FullName);
                     var (kind, finished) = KindOf(file);
-                    if (!finished && HelperPoint(file)?.Phase != TurnPhase.Done)
+                    if (!finished && HelperTail(file)?.State is var state and not SessionState.Idle)
                     {
-                        working.Add((file.CreationTimeUtc, kind));
+                        working.Add((file.CreationTimeUtc, new WatchedSubagent(kind, state)));
                         if (last is null || written > last) last = written;
                     }
                 }
                 if (asked is not { } ask || written < ask) continue;
                 live.Add(file.FullName);
-                if (HelperPoint(file) is { } point && (answered is null || point.At > answered)) answered = point.At;
+                if (HelperTail(file) is { State: not null } point && (answered is null || point.At > answered)) answered = point.At;
             }
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
-        return new Helping(compacting, [.. working.OrderBy(w => w.Since).Select(w => w.Kind)], answered, last);
+        return new Helping(compacting, [.. working.OrderBy(w => w.Since).Select(w => w.Subagent)], answered, last);
     }
 
     /// A subagent's kind, and whether Claude Code marked it finished, from the file next to its log.
@@ -745,11 +766,11 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
         catch (JsonException) { return (unknown, false); }   // being written
     }
 
-    private TurnPoint? HelperPoint(FileInfo file)
+    private SessionTailInfo? HelperTail(FileInfo file)
     {
         var (length, modified) = (file.Length, file.LastWriteTimeUtc.Ticks);
-        if (_helpers.TryGetValue(file.FullName, out var was) && was.Length == length && was.Modified == modified) return was.Point;
-        TurnPoint? point = null;
+        if (_helpers.TryGetValue(file.FullName, out var was) && was.Length == length && was.Modified == modified) return was.Info;
+        SessionTailInfo? info = null;
         try
         {
             using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -757,11 +778,11 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
             var buffer = new byte[take];
             stream.Seek(stream.Length - take, SeekOrigin.Begin);
             stream.ReadExactly(buffer);
-            point = SessionLog.Last(buffer, subagent: true);
+            info = SessionTail.Read(buffer, subagent: true);
         }
-        catch (IOException) { return was.Point; }
+        catch (IOException) { return was.Info; }
         catch (UnauthorizedAccessException) { return null; }
-        _helpers[file.FullName] = (length, modified, point);
-        return point;
+        _helpers[file.FullName] = (length, modified, info);
+        return info;
     }
 }

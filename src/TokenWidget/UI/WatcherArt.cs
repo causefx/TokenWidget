@@ -311,21 +311,29 @@ internal static class WatcherArt
             else rowRight -= 14 * s;
         }
         var rowTop = top + titleH + 2 * s;
-        var (label, helpers, shortHelpers) = Watchers.StateLine(session, look.Detailed);
+        var line = Watchers.StateLine(session, look.Detailed);
         float Wide(string text, TextWeight weight) => canvas.Measure(text, statePx, weight, family).Width + dpi;
         var dotW = canvas.Measure("·", statePx, TextWeight.Bold, family).Width + 8 * s;
+        var doing = line.Doing?.Label();
+        var label = line.Label;
+        // Several subagents and what they do: a shorter count when the two leave no room.
+        if (doing is not null && line.Short is not null
+            && Wide(label, TextWeight.Semibold) + dotW + Wide(doing, TextWeight.Semibold) > rowRight - rowLeft) label = line.Short;
         var used = Wide(label, TextWeight.Semibold);
         var parts = new List<(string Text, float Width, TextWeight Weight, uint Ink)> { (label, used, TextWeight.Semibold, Argb(color, 0.9f * ink)) };
-        void Add(string? text, TextWeight weight, uint inkOf)
+        void Add(string? text, TextWeight weight, uint inkOf, bool whole = false)
         {
             var room = rowRight - rowLeft - used - dotW;
-            if (text is null || room < 16 * s) return;
+            if (text is null || room < (whole ? Wide(text, weight) : 16 * s)) return;
             var width = MathF.Min(room, Wide(text, weight));
             parts.Add((text, width, weight, inkOf));
             used += dotW + width;
         }
-        if (shortHelpers is not null && Wide(helpers!, TextWeight.Semibold) > rowRight - rowLeft - used - dotW) helpers = shortHelpers;
+        var helpers = line.Subagents;
+        if (helpers is not null && Wide(helpers, TextWeight.Semibold) > rowRight - rowLeft - used - dotW) helpers = line.Short;
         Add(helpers, TextWeight.Semibold, Argb(helper, 0.9f * ink));
+        if (line.Doing is { } does) Add(doing, TextWeight.Semibold, Argb(Color(does, look.Style), 0.9f * ink));
+        Add(line.Kind, TextWeight.Regular, Argb(0xFFFFFF, 0.55f * ink), whole: doing is not null);
         Add(detail, TextWeight.Regular, Argb(0xFFFFFF, 0.55f * ink));
         if (parts.Count == 1)
         {
@@ -350,7 +358,7 @@ internal static class WatcherArt
     public static IReadOnlyList<WatcherCard> Samples(bool accounts = false)
     {
         var now = DateTimeOffset.Now;
-        WatcherCard One(string id, string folder, SessionState state, string branch, string? title, double context, SessionSource source, uint? account = null, params string[] subagents) =>
+        WatcherCard One(string id, string folder, SessionState state, string branch, string? title, double context, SessionSource source, uint? account = null, params WatchedSubagent[] subagents) =>
             new(new WatchedSession(id, @"C:\code\" + folder, state, now, now.AddMinutes(-30))
             {
                 GitBranch = branch, Title = title, Source = source, Model = "claude-opus-5-5",
@@ -359,11 +367,11 @@ internal static class WatcherArt
             }, accounts ? account ?? ClawdColors.Coral : null);
         return
         [
-            One("s-web", "web-app", SessionState.Thinking, "feature/checkout", "Rework the checkout flow", 0.42, SessionSource.Editor, null, "Explore", "Explore"),
+            One("s-web", "web-app", SessionState.Thinking, "feature/checkout", "Rework the checkout flow", 0.42, SessionSource.Editor, null, new("Explore", SessionState.Thinking), new("Explore", SessionState.ToolExec)),
             One("s-api", "api-server", SessionState.ToolExec, "main", "Add rate limiting", 0.71, SessionSource.Terminal, ClawdColors.Others[0]),
             One("s-infra", "infra", SessionState.Waiting, "fix/dns", null, 0.18, SessionSource.Terminal),
             One("s-docs", "docs", SessionState.Idle, "main", "Write the release notes", 0.9, SessionSource.Editor, ClawdColors.Others[0]),
-            One("s-data", "data-pipeline", SessionState.Subagent, "main", null, 0.55, SessionSource.Terminal, null, "Explore"),
+            One("s-data", "data-pipeline", SessionState.Subagent, "main", null, 0.55, SessionSource.Terminal, null, new WatchedSubagent("Explore", SessionState.Thinking)),
             One("s-mobile", "mobile", SessionState.Compacting, "release/2.4", null, 0, SessionSource.Unknown),
         ];
     }

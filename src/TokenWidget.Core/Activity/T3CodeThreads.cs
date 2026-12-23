@@ -21,7 +21,7 @@ public sealed class T3CodeThreads(string database)
     /// What Claude Code's registry says about a session T3 Code started.
     public const string Entrypoint = "t3-code";
 
-    /// The kind a card names when it waits for a single one.
+    /// The kind of subagent a child is.
     public const string Kind = "T3 Code";
 
     private IReadOnlyList<T3Child> _last = [];
@@ -95,7 +95,7 @@ public sealed class T3CodeThreads(string database)
             var parent = live[top];
             live[top] = parent with
             {
-                Subagents = [.. parent.Subagents, Kind, .. session?.Subagents ?? []],
+                Subagents = [.. parent.Subagents, new WatchedSubagent(Kind, session?.State is SessionState.Idle ? null : session?.State), .. session?.Subagents ?? []],
                 State = session?.State == SessionState.Waiting ? SessionState.Waiting : parent.State == SessionState.Idle ? SessionState.Subagent : parent.State,
                 LastUpdate = session is not null && session.LastUpdate > parent.LastUpdate ? session.LastUpdate : parent.LastUpdate,
             };

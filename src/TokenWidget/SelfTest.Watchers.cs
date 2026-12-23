@@ -34,7 +34,7 @@ public static partial class SelfTest
         var helpers = Path.Combine(Path.ChangeExtension(found[1].TranscriptPath!, null), "subagents");
         Directory.CreateDirectory(helpers);
         var (helperLog, helperMeta) = (Path.Combine(helpers, "agent-1.jsonl"), Path.Combine(helpers, "agent-1.meta.json"));
-        File.WriteAllText(helperLog, "{\"type\":\"user\",\"isSidechain\":true}\n");
+        File.WriteAllText(helperLog, $"{{\"type\":\"user\",\"isSidechain\":true,\"timestamp\":\"{DateTime.UtcNow:O}\",\"message\":{{\"content\":\"x\"}}}}\n");
         File.WriteAllText(helperMeta, "{\"agentType\":\"Explore\"}");
         var helped = App.Agents.Check()[1];
         await Task.Delay(200);
@@ -44,7 +44,7 @@ public static partial class SelfTest
         Directory.Delete(helpers, true);
         await Task.Delay(200);
         Check("a session's subagents show on its watcher while they run",
-            helped.Subagents is ["Explore"] && helped.State == SessionState.Thinking && shownHelpers is ["Explore"] && alone.Subagents.Count == 0,
+            helped.Subagents is [{ Kind: "Explore", State: SessionState.Thinking }] && helped.State == SessionState.Thinking && shownHelpers is [{ Kind: "Explore" }] && alone.Subagents.Count == 0,
             $"{string.Join(",", helped.Subagents)} -> {alone.Subagents.Count}");
 
         // T3 Code runs a delegated task as a session of its own: a mark on its parent, not another bar.
@@ -69,7 +69,7 @@ public static partial class SelfTest
         var apart = App.Agents.Check();
         Check("a session T3 Code started for another is a mark on that one's bar",
             AppPaths.T3Code.StartsWith(temp, StringComparison.OrdinalIgnoreCase) && apart.Count == 3
-            && delegated is [{ Id: "today-infra", State: SessionState.Subagent, Subagents: [T3CodeThreads.Kind] }, { Id: "today-web", Subagents.Count: 0 }],
+            && delegated is [{ Id: "today-infra", State: SessionState.Subagent, Subagents: [{ Kind: T3CodeThreads.Kind, State: SessionState.Thinking }] }, { Id: "today-web", Subagents.Count: 0 }],
             string.Join(", ", delegated.Select(s => $"{s.Id} {s.State} {string.Join("+", s.Subagents)}")));
 
         // Hidden from its menu, a session stays off the strip until it ends; its folder's next one shows.

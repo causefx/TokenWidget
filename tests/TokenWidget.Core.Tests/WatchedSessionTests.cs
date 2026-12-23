@@ -200,17 +200,24 @@ public class WatcherRuleTests
     [Fact]
     public void ACardCountsTheSubagentsAtWork()
     {
+        static WatchedSubagent[] Do(params SessionState?[] states) => [.. states.Select(state => new WatchedSubagent("Explore", state))];
         var session = new WatchedSession("s1", "x", SessionState.Thinking, T, T);
-        Assert.Equal(("Thinking", null, null), Watchers.StateLine(session, detailed: true));
-        Assert.Equal(("Thinking", "1 subagent", "+1"), Watchers.StateLine(session with { Subagents = ["Explore"] }, detailed: true));
-        Assert.Equal(("Working", "2 subagents", "+2"), Watchers.StateLine(session with { Subagents = ["Explore", "Plan"] }, detailed: false));
-        // Only waiting for them: one is named, several are the state.
+        Assert.Equal(new("Thinking"), Watchers.StateLine(session, detailed: true));
+        Assert.Equal(new("Thinking", "1 subagent", "+1"), Watchers.StateLine(session with { Subagents = Do(SessionState.ToolExec) }, detailed: true));
+        Assert.Equal(new("Working", "2 subagents", "+2"), Watchers.StateLine(session with { Subagents = Do(SessionState.ToolExec, null) }, detailed: false));
+
+        // Only waiting for them: what they do is the news.
         var waits = session with { State = SessionState.Subagent };
-        Assert.Equal(("Subagent", null, null), Watchers.StateLine(waits, detailed: true));
-        Assert.Equal(("Subagent", "Explore", null), Watchers.StateLine(waits with { Subagents = ["Explore"] }, detailed: true));
-        Assert.Equal(("Subagent", null, null), Watchers.StateLine(waits with { Subagents = [""] }, detailed: true));
-        Assert.Equal(("3 subagents", null, null), Watchers.StateLine(waits with { Subagents = ["Explore", "Plan", "Plan"] }, detailed: true));
-        Assert.Equal(("Working", "1 subagent", "+1"), Watchers.StateLine(waits with { Subagents = ["Explore"] }, detailed: false));
+        StateLine Line(params SessionState?[] states) => Watchers.StateLine(waits with { Subagents = Do(states) }, detailed: true);
+        Assert.Equal(new("Subagent"), Line());
+        Assert.Equal(new("Subagent", null, null, WatcherStatus.Thinking, "Explore"), Line(SessionState.Thinking));
+        Assert.Equal(new("Subagent", null, null, null, "Explore"), Line([null]));
+        Assert.Equal(new("Subagent", null, null, WatcherStatus.Working, "Explore"), Line(SessionState.Subagent));
+        Assert.Equal(new("2 subagents", null, "2 agents", WatcherStatus.Executing), Line(SessionState.ToolExec, SessionState.ToolExec));
+        Assert.Equal(new("2 subagents", null, "2 agents", WatcherStatus.Working), Line(SessionState.ToolExec, SessionState.Thinking));
+        // One of them waits for the other, its own subagent.
+        Assert.Equal(new("2 subagents", null, "2 agents", WatcherStatus.Thinking), Line(SessionState.Subagent, SessionState.Thinking));
+        Assert.Equal(new("Working", "1 subagent", "+1"), Watchers.StateLine(waits with { Subagents = Do(SessionState.Thinking) }, detailed: false));
     }
 
     [Fact]
@@ -424,7 +431,7 @@ public sealed class SessionMonitorTests : IDisposable
 
         var monitor = Monitor();
         var session = Assert.Single(monitor.Scan([root], T));
-        Assert.Equal(["Explore"], session.Subagents);
+        Assert.Equal([new WatchedSubagent("Explore", SessionState.ToolExec)], session.Subagents);
         Assert.Equal(SessionState.Subagent, session.State);
         Assert.Equal(T.AddMinutes(-3), session.LastUpdate);
 
@@ -436,7 +443,7 @@ public sealed class SessionMonitorTests : IDisposable
 
         // Sent another message after it finished: its log goes on, the file next to it does not.
         File.SetLastWriteTimeUtc(Path.Combine(root.ProjectsFolder, "C--code-web", "web", "subagents", "agent-a1.jsonl"), T.AddSeconds(30).UtcDateTime);
-        Assert.Equal(["Explore"], Assert.Single(monitor.Scan([root], T.AddSeconds(31))).Subagents);
+        Assert.Equal(["Explore"], Assert.Single(monitor.Scan([root], T.AddSeconds(31))).Subagents.Select(s => s.Kind));
 
         // The session was closed and resumed since: its old subagents are gone.
         Declare(root, 100, "web", "idle", T.AddSeconds(40));
@@ -461,7 +468,7 @@ public sealed class SessionMonitorTests : IDisposable
         Helper(root, "web", "a1", T.AddSeconds(5), Answer("web", "tool_use", T.AddSeconds(5), "Read"), "Explore");
         var session = Assert.Single(monitor.Scan([root], T.AddSeconds(6)));
         Assert.Equal(SessionState.Subagent, session.State);
-        Assert.Equal(["Explore"], session.Subagents);
+        Assert.Equal(["Explore"], session.Subagents.Select(s => s.Kind));
     }
 
     [Fact]
