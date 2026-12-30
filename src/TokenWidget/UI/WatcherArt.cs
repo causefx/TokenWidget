@@ -31,13 +31,13 @@ internal sealed record WatcherLook(WatcherStyle Style, bool Detailed, WatcherTit
         }
     }
 
-    /// The zone that opens the cards, and the wider one that keeps them open, from the edge inward.
+    /// The zone that opens the cards, from the edge inward. Once open, they stay so for a pointer anywhere on them.
     public float EnterWidth => Scale * Zone switch { WatcherZone.Narrow => 40, WatcherZone.Medium => 80, WatcherZone.Wide => 130, _ => 18 };
-    public float ExitWidth => Scale * Zone switch { WatcherZone.Narrow => 100, WatcherZone.Medium => 120, WatcherZone.Wide => 150, _ => 110 };
 }
 
 /// A session on the strip, with its account's color once several accounts run (a dot before its title).
-internal readonly record struct WatcherCard(WatchedSession Session, uint? AccountColor = null);
+/// AccountColors: every account's, for a subagent that runs on another one than its session.
+internal readonly record struct WatcherCard(WatchedSession Session, uint? AccountColor = null, IReadOnlyDictionary<string, uint>? AccountColors = null);
 
 /// One card in one frame. Proximity: 0 the small bar at rest, 0.75 open, 1 the card under the pointer.
 /// Stretch: the bar's width while it nudges (1: at rest). Glow and Breath: 0 to 1 through their pulses.
@@ -48,6 +48,13 @@ internal readonly record struct WatcherBox(float X, float Y, float Width, float 
     public float Right => X + Width;
     public float Bottom => Y + Height;
     public bool Has(float x, float y) => x >= X && x < Right && y >= Y && y < Bottom;
+}
+
+/// The list of a session's subagents beside its card: the rows there is room for, how many are left
+/// out, and its window in pixels (the panel and the unseen margin around it).
+internal sealed record WatcherList(IReadOnlyList<SubagentRow> Rows, int More, int Width, int Height)
+{
+    public bool Same(WatcherList? other) => other is not null && (More, Width, Height) == (other.More, other.Width, other.Height) && Rows.SequenceEqual(other.Rows);
 }
 
 /// Draws the agent watchers: each session a small colored bar at the edge of the screen that opens
@@ -61,9 +68,19 @@ internal static class WatcherArt
     /// Between two watchers, above and below the stack, from the edge, and the slack around what takes the pointer (epx).
     public const float Spacing = 4, PadV = 12, PadEdge = 8, Tolerance = 6;
     /// A bar at rest, an open card, and the card under the pointer (epx, before Scale).
-    public const float BarWidth = 5, BarHeight = 22, CardWidth = 185, CardHeight = 46, OpenProximity = 0.75f;
-    /// The marks beside a watcher, one per subagent at work: never more than this many (the card has the count).
+    /// DockMore: how much further open the pointer makes the nearest card.
+    public const float BarWidth = 5, BarHeight = 22, CardWidth = 185, CardHeight = 46, OpenProximity = 0.75f, DockMore = 0.12f;
+    /// The marks beside a watcher, one per subagent at work: never more than this many (the card has the
+    /// count), and as far from it as this, open and at rest (before Scale).
     public const int MaxMarks = 4;
+    public const float MarksReach = 7.5f, MarksRest = 5.5f;
+
+    /// The list of a card's subagents, before Scale: how narrow and how wide it gets, the space inside
+    /// it, a row's title and state line, the space between rows, and how far a nested one is set in.
+    public const float ListMin = 150, ListMax = 330, ListPadH = 10, ListPadV = 9, RowTitle = 15, RowState = 13, RowGap = 9, RowNest = 12;
+    /// Around the list's panel, in epx: unseen, but it takes the pointer, and the glow needs the room.
+    /// ListAway: from the marks to the panel.
+    public const float ListMargin = 10, ListAway = 8;
 
     private const string Mono = "Cascadia Mono, Cascadia Code, Consolas";
     private const string Icons = "Segoe Fluent Icons, Segoe MDL2 Assets";
@@ -90,27 +107,31 @@ internal static class WatcherArt
             _ => 0xF29E38,
         };
 
-    /// The strip's window in pixels for a number of watchers: as wide as an open card and as tall as
-    /// the stack with every card fully open, its subagents' marks beside it, so nothing is ever cut.
+    /// The strip's window in pixels for a number of watchers: as wide as an open card with its
+    /// subagents' marks beside it, and as tall as the stack with every card fully open, whichever of
+    /// them it opens around (Rects' shift), so nothing is ever cut. An even height, so that its middle
+    /// stays on the same spot of the screen when the next session makes it taller.
     public static (int Width, int Height) Box(int count, WatcherLook look, float dpi)
     {
         var s = look.Scale * dpi;
-        return ((int)MathF.Ceiling(MathF.Max(200 * dpi, (CardWidth + 7.5f) * s + (PadEdge + 4) * dpi)),
-            (int)MathF.Ceiling(count * CardHeight * s + Math.Max(0, count - 1) * Spacing * dpi + 2 * (PadV + Tolerance) * dpi));
+        var more = Math.Max(0, count - 1);
+        return ((int)MathF.Ceiling(MathF.Max(200 * dpi, (CardWidth + MarksReach) * s + (PadEdge + 4) * dpi)),
+            2 * (int)MathF.Ceiling((count * CardHeight * s + more * (CardHeight - BarHeight) * s + more * Spacing * dpi) / 2 + (PadV + Tolerance) * dpi));
     }
 
     /// How many watchers fit a screen this tall.
     public static int Fits(float height, WatcherLook look, float dpi) =>
         Math.Max(1, (int)((height - 2 * (PadV + Tolerance) * dpi + Spacing * dpi) / (CardHeight * look.Scale * dpi + Spacing * dpi)));
 
-    /// Where each watcher lies in the box: stacked around its middle, against the docked edge.
-    public static WatcherBox[] Rects(IReadOnlyList<WatcherPose> poses, WatcherLook look, float dpi, int width, int height)
+    /// Where each watcher lies in the box: stacked around its middle, against the docked edge. shift:
+    /// how far down from there, for a strip that opens around one of its bars (WatcherHover.Shift).
+    public static WatcherBox[] Rects(IReadOnlyList<WatcherPose> poses, WatcherLook look, float dpi, int width, int height, float shift = 0)
     {
         var s = look.Scale * dpi;
         var rects = new WatcherBox[poses.Count];
         var total = Math.Max(0, poses.Count - 1) * Spacing * dpi;
         foreach (var pose in poses) total += Lerp(BarHeight, CardHeight, pose.Proximity) * s;
-        var y = (height - total) / 2;
+        var y = (height - total) / 2 + shift;
         for (var i = 0; i < poses.Count; i++)
         {
             var p = poses[i].Proximity;
@@ -137,50 +158,73 @@ internal static class WatcherArt
         return marks;
     }
 
-    /// How open each watcher should be for a pointer at (x, y) in the box, or 0 for all of them when
-    /// the pointer is outside the zone (TokenEater's dock: all open alike, the nearest a little more).
-    public static float[] Proximities(int count, float x, float y, bool open, WatcherLook look, float dpi, int width, int height)
+    /// The watcher the pointer is on: closed, near the edge and level with a bar, which opens the strip;
+    /// open, anywhere on a card, which keeps it so. Null: none.
+    public static int? Under(float x, float y, bool open, IReadOnlyList<WatcherCard> cards, IReadOnlyList<WatcherBox> rects, WatcherLook look, float dpi, int width)
+    {
+        for (var i = 0; i < rects.Count && i < cards.Count; i++)
+        {
+            // The first one that goes this far down: no hairline between two to fall through.
+            var r = Reach(i, open, cards, rects, look, dpi, width);
+            if (y < r.Bottom) return (i > 0 || y >= r.Y) && x >= r.X && x < r.Right ? i : null;
+        }
+        return null;
+    }
+
+    /// What belongs to a watcher for the pointer: halfway to its neighbors and, closed, the zone by the
+    /// edge, at least as far as the marks reach; open, from the edge to its inner side and past its
+    /// subagents' marks, where their list begins. That is as wide as the pointer makes a card, so it may
+    /// move along their ends and be ahead of them as they open.
+    private static WatcherBox Reach(int index, bool open, IReadOnlyList<WatcherCard> cards, IReadOnlyList<WatcherBox> rects, WatcherLook look, float dpi, int width)
+    {
+        var (r, s) = (rects[index], look.Scale * dpi);
+        var marks = cards[index].Session.Subagents.Count > 0;
+        var across = MathF.Min(width, open
+            ? MathF.Max(look.LeftSide ? r.Right : width - r.X, PadEdge * dpi + Lerp(BarWidth, CardWidth, OpenProximity + (look.Dock ? DockMore : 0)) * s) + (marks ? MarksReach * s : 0)
+            : MathF.Max(look.EnterWidth * dpi, marks ? PadEdge * dpi + (BarWidth + MarksRest) * s : 0));
+        var above = (index == 0 ? Tolerance : Spacing / 2) * dpi;
+        var below = (index == rects.Count - 1 ? Tolerance : Spacing / 2) * dpi;
+        return new(look.LeftSide ? 0 : width - across, r.Y - above, across, r.Height + above + below);
+    }
+
+    /// From the middle of one open card to the next, in pixels.
+    public static float Pitch(WatcherLook look, float dpi) => (Lerp(BarHeight, CardHeight, OpenProximity) * look.Scale + Spacing) * dpi;
+
+    /// How open each watcher of the open strip should be for a pointer level with this one, counted from
+    /// the first (1.5: between the second and the third). TokenEater's dock: all open alike, the nearest
+    /// a little more.
+    public static float[] Proximities(int count, float level, WatcherLook look, float dpi)
     {
         var result = new float[count];
-        var s = look.Scale * dpi;
-        var zone = MathF.Max(MathF.Min(width, (open ? look.ExitWidth : look.EnterWidth) * dpi), 20 * dpi);
-        var fromEdge = look.LeftSide ? x : width - x;
-        if (fromEdge >= zone || fromEdge < 0) return result;
-        var along = MathF.Min(1, (1 - fromEdge / zone) * 3);
-        var open40 = Lerp(BarHeight, CardHeight, OpenProximity) * s;
-        var gap = 6 * s;
-        var top = (height - (count * open40 + Math.Max(0, count - 1) * gap)) / 2;
         for (var i = 0; i < count; i++)
         {
-            result[i] = OpenProximity * along;
+            result[i] = OpenProximity;
             if (!look.Dock) continue;
-            var away = MathF.Abs(top + i * (open40 + gap) + open40 / 2 - y);
+            var away = MathF.Abs(i - level) * Pitch(look, dpi);
             var range = 120 * dpi;
-            if (away < range) result[i] = MathF.Min(1, result[i] + 0.12f * (1 + MathF.Cos(away / range * MathF.PI)) / 2 * along);
+            if (away < range) result[i] += DockMore * (1 + MathF.Cos(away / range * MathF.PI)) / 2;
         }
         return result;
     }
 
-    /// Whether the strip takes the pointer at (x, y): near the edge, level with the stack. Closed,
-    /// that is the bars; open, the cards, over the wider zone.
-    public static bool Takes(float x, float y, bool open, IReadOnlyList<WatcherBox> rects, WatcherLook look, float dpi, int width)
-    {
-        if (rects.Count == 0) return false;
-        var fromEdge = look.LeftSide ? x : width - x;
-        var zone = MathF.Min(width, (open ? look.ExitWidth : look.EnterWidth) * dpi);
-        return fromEdge >= 0 && fromEdge <= zone && y >= rects[0].Y - Tolerance * dpi && y <= rects[^1].Bottom + Tolerance * dpi;
-    }
-
-    /// The strip: every watcher in its pose, over the zone that takes the pointer (alpha 1, unseen,
-    /// which is what makes a layered window take clicks there and let them through everywhere else).
-    public static WatcherBox[] Draw(PixelCanvas canvas, IReadOnlyList<WatcherCard> cards, IReadOnlyList<WatcherPose> poses, WatcherLook look, float dpi, bool open)
+    /// The strip: every watcher in its pose, over what takes the pointer (Under). That is filled with
+    /// alpha 1, unseen, which is what makes a layered window take clicks there and let them through
+    /// everywhere else.
+    public static WatcherBox[] Draw(PixelCanvas canvas, IReadOnlyList<WatcherCard> cards, IReadOnlyList<WatcherPose> poses, WatcherLook look, float dpi, bool open, float shift = 0)
     {
         canvas.Clear(0);
-        var rects = Rects(poses, look, dpi, canvas.Width, canvas.Height);
+        var rects = Rects(poses, look, dpi, canvas.Width, canvas.Height, shift);
         if (cards.Count == 0) return rects;
-        var zone = MathF.Min(canvas.Width, (open ? look.ExitWidth : look.EnterWidth) * dpi);
-        var top = rects[0].Y - Tolerance * dpi;
-        canvas.FillRoundRect(look.LeftSide ? 0 : canvas.Width - zone, top, zone, rects[^1].Bottom + Tolerance * dpi - top, 0, 0x01000000);
+        var end = 0f;
+        for (var i = 0; i < cards.Count; i++)
+        {
+            // In whole pixels, each from where the last one ended: a part of one at this alpha would come
+            // out as none, a hole between two cards.
+            var reach = Reach(i, open, cards, rects, look, dpi, canvas.Width);
+            var (x, y) = (MathF.Floor(reach.X), i == 0 ? MathF.Floor(reach.Y) : end);
+            end = MathF.Ceiling(reach.Bottom);
+            canvas.FillRoundRect(x, y, MathF.Ceiling(reach.Right) - x, end - y, 0, 0x01000000);
+        }
         for (var i = 0; i < cards.Count; i++) Card(canvas, cards[i], poses[i], rects[i], look, dpi);
         return rects;
     }
@@ -353,6 +397,101 @@ internal static class WatcherArt
         }
     }
 
+    /// What the list beside a card shows, one row for each subagent at work, and how large its window
+    /// is. room: how tall that may be, in pixels. Those there is no room for are counted in a last line.
+    public static WatcherList List(WatcherCard card, WatcherLook look, float dpi, float room, DateTimeOffset now)
+    {
+        var s = look.Scale * dpi;
+        var family = look.Style == WatcherStyle.Neon ? Mono : null;
+        var all = card.Session.Subagents.Select(a => Watchers.Row(a, look.Detailed, now)).ToList();
+        float Tall(int rows, int more) => 2 * (ListMargin * dpi + ListPadV * s) + rows * (RowTitle + RowState) * s + (rows - 1 + (more > 0 ? 1 : 0)) * RowGap * s + (more > 0 ? RowState * s : 0);
+        var shown = all.Count;
+        while (shown > 1 && Tall(shown, all.Count - shown) > room) shown--;
+        var (rows, left) = (all.Take(shown).ToList(), all.Count - shown);
+
+        using var probe = new PixelCanvas(1, 1);
+        var widest = rows.Max(r => RowInset(r, s, dpi) + MathF.Max(
+            (Dot(card, r) is null ? 0 : 10 * s) + probe.Measure(r.Title, TitlePx * s, TextWeight.Semibold, family).Width,
+            probe.Measure(r.Doing, StatePx * s, TextWeight.Semibold, family).Width
+            + (r.Detail is null ? 0 : probe.Measure(" · " + r.Detail, StatePx * s, TextWeight.Regular, family).Width + dpi)
+            + (r.Time is null ? 0 : probe.Measure(r.Time, StatePx * s, TextWeight.Regular, family).Width + 14 * s)));
+        var panel = Math.Clamp(widest + 2 * dpi + 2 * ListPadH * s, ListMin * s, ListMax * s);
+        return new WatcherList(rows, left, (int)MathF.Ceiling(panel + 2 * ListMargin * dpi), (int)MathF.Ceiling(Tall(rows.Count, left)));
+    }
+
+    private const float TitlePx = 11, StatePx = 9;
+
+    /// From the panel's padding to a row's text: how deep it is nested, its bar, and the space after it.
+    private static float RowInset(SubagentRow row, float s, float dpi) => Math.Min(row.Level, 4) * RowNest * s + 3 * s + 8 * dpi;
+
+    /// The color of the account a subagent runs on, when that is not its session's.
+    private static uint? Dot(WatcherCard card, SubagentRow row) =>
+        row.Account is { } account && card.AccountColors is { } colors && colors.TryGetValue(account, out var color) ? color : null;
+
+    /// Where a list's window goes in the strip's box (it lies outside of it): level with the middle of
+    /// its card and past its marks. poses, shift: how the cards stand with the list open.
+    public static (float X, float Y) ListAt(int index, IReadOnlyList<WatcherCard> cards, IReadOnlyList<WatcherPose> poses, WatcherList list, WatcherLook look, float dpi, int width, int height, float shift = 0)
+    {
+        var r = Rects(poses, look, dpi, width, height, shift)[index];
+        var marks = Marks(r, poses[index].Proximity, cards[index].Session.Subagents.Count, look, dpi);
+        var inner = marks.Length > 0 ? look.LeftSide ? marks[0].Right : marks[0].X : look.LeftSide ? r.Right : r.X;
+        return (look.LeftSide ? inner + (ListAway - ListMargin) * dpi : inner - (ListAway - ListMargin) * dpi - list.Width, r.Y + r.Height / 2 - list.Height / 2f);
+    }
+
+    /// The list of a card's subagents: for each its task, and under it what it does, what it is and for
+    /// how long. The panel is the cards', edged in the color of the marks it explains. Everything around
+    /// it is unseen but takes the pointer.
+    public static void DrawList(PixelCanvas canvas, WatcherCard card, WatcherList list, WatcherLook look, float dpi)
+    {
+        canvas.Clear(0x01000000);
+        var s = look.Scale * dpi;
+        var neon = look.Style == WatcherStyle.Neon;
+        var family = neon ? Mono : null;
+        var edge = Color(WatcherStatus.Subagent, look.Style);
+        var (x, y, width, height, radius) = (ListMargin * dpi, ListMargin * dpi, canvas.Width - 2 * ListMargin * dpi, canvas.Height - 2 * ListMargin * dpi, 10 * dpi);
+        if (neon)
+            for (var layer = 3; layer >= 1; layer--)
+            {
+                var grow = 2.5f * layer * dpi;
+                canvas.FillRoundRect(x - grow, y - grow, width + 2 * grow, height + 2 * grow, radius + grow, Argb(edge, 0.05f));
+            }
+        canvas.FillRoundRect(x, y, width, height, radius, Argb(0x0B0B0D, 0.93f));
+        if (neon) canvas.StrokeRoundRect(x + 0.75f * dpi, y + 0.75f * dpi, width - 1.5f * dpi, height - 1.5f * dpi, radius, 1.5f * dpi, Argb(edge, 0.6f));
+        else canvas.StrokeRoundRect(x + 0.5f * dpi, y + 0.5f * dpi, width - dpi, height - dpi, radius, dpi, Argb(edge, 0.3f));
+
+        var dim = Argb(0xFFFFFF, 0.6f);
+        var right = x + width - ListPadH * s;
+        var at = y + ListPadV * s;
+        foreach (var row in list.Rows)
+        {
+            var color = Color(row.Status, look.Style);
+            var left = x + ListPadH * s + RowInset(row, s, dpi);
+            canvas.FillRoundRect(left - 3 * s - 8 * dpi, at + s, 3 * s, (RowTitle + RowState - 2) * s, 1.5f * dpi, Argb(color, 0.9f));
+
+            var title = left;
+            if (Dot(card, row) is { } account)
+            {
+                canvas.FillRoundRect(title, at + (RowTitle - 6) / 2 * s, 6 * s, 6 * s, 3 * s, Argb(account, 1));
+                title += 10 * s;
+            }
+            canvas.Text(row.Title, title, at, right - title, RowTitle * s, TitlePx * s, TextWeight.Semibold, Argb(0xFFFFFF, 1), 0, family, trim: true);
+
+            var line = at + RowTitle * s;
+            var end = right;
+            if (row.Time is { } time)
+            {
+                var wide = canvas.Measure(time, StatePx * s, TextWeight.Regular, family).Width + dpi;
+                canvas.Text(time, right - wide, line, wide, RowState * s, StatePx * s, TextWeight.Regular, dim, 2, family);
+                end -= wide + 8 * s;
+            }
+            var doing = canvas.Measure(row.Doing, StatePx * s, TextWeight.Semibold, family).Width;
+            canvas.Text(row.Doing, left, line, MathF.Min(doing + dpi, end - left), RowState * s, StatePx * s, TextWeight.Semibold, Argb(color, 0.95f), 0, family, trim: true);
+            if (row.Detail is { } detail && end - left - doing > 24 * s) canvas.Text(" · " + detail, left + doing, line, end - left - doing, RowState * s, StatePx * s, TextWeight.Regular, dim, 0, family, trim: true);
+            at += (RowTitle + RowState + RowGap) * s;
+        }
+        if (list.More > 0) canvas.Text($"+{list.More} more", x + ListPadH * s + 3 * s + 8 * dpi, at, right - x - ListPadH * s, RowState * s, StatePx * s, TextWeight.Semibold, dim, 0, family);
+    }
+
     /// Sample sessions for the preview in Settings and the snapshots: one of each state, two of them
     /// with subagents at work (one goes on by itself meanwhile, one waits for them).
     public static IReadOnlyList<WatcherCard> Samples(bool accounts = false)
@@ -365,13 +504,15 @@ internal static class WatcherArt
                 ContextTokens = context > 0 ? (int)(context * 200_000) : null, ContextMax = context > 0 ? 200_000 : null,
                 Subagents = subagents,
             }, accounts ? account ?? ClawdColors.Coral : null);
+        WatchedSubagent Helper(string kind, SessionState state, string task, int minutes) => new(kind, state) { Task = task, Model = "claude-haiku-5-5", Since = now.AddMinutes(-minutes) };
         return
         [
-            One("s-web", "web-app", SessionState.Thinking, "feature/checkout", "Rework the checkout flow", 0.42, SessionSource.Editor, null, new("Explore", SessionState.Thinking), new("Explore", SessionState.ToolExec)),
+            One("s-web", "web-app", SessionState.Thinking, "feature/checkout", "Rework the checkout flow", 0.42, SessionSource.Editor, null,
+                Helper("Explore", SessionState.Thinking, "Find every checkout form", 4), Helper("Explore", SessionState.ToolExec, "Check how tax is rounded", 2)),
             One("s-api", "api-server", SessionState.ToolExec, "main", "Add rate limiting", 0.71, SessionSource.Terminal, ClawdColors.Others[0]),
             One("s-infra", "infra", SessionState.Waiting, "fix/dns", null, 0.18, SessionSource.Terminal),
             One("s-docs", "docs", SessionState.Idle, "main", "Write the release notes", 0.9, SessionSource.Editor, ClawdColors.Others[0]),
-            One("s-data", "data-pipeline", SessionState.Subagent, "main", null, 0.55, SessionSource.Terminal, null, new WatchedSubagent("Explore", SessionState.Thinking)),
+            One("s-data", "data-pipeline", SessionState.Subagent, "main", null, 0.55, SessionSource.Terminal, null, Helper("Explore", SessionState.Thinking, "Trace the nightly import", 1)),
             One("s-mobile", "mobile", SessionState.Compacting, "release/2.4", null, 0, SessionSource.Unknown),
         ];
     }

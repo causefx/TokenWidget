@@ -221,8 +221,9 @@ public partial class App : Application
                 }),
                 Menu = (session, x, y) => MainWindow.DispatcherQueue.TryEnqueue(() =>
                 {
-                    try { _tray?.ShowMenu(x, y, AgentWatch.MenuFor(session, () => Task.Run(() => SessionJump.Go(session)), () => Agents.Hide(session.Id))); }
-                    finally { _watchers?.MenuClosed(); }
+                    var picked = false;
+                    try { picked = _tray?.ShowMenu(x, y, AgentWatch.MenuFor(session, () => Task.Run(() => SessionJump.Go(session)), () => Agents.Hide(session.Id))) == true; }
+                    finally { _watchers?.MenuClosed(picked); }
                 }),
             };
         }

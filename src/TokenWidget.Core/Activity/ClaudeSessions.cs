@@ -202,7 +202,7 @@ public sealed class SessionWatch(string projectsFolder, string? askFolder)
         return point;
     }
 
-    /// When the session's logs (its own and its subagents', in "<session>\subagents") were last written,
+    /// When the session's logs (its own, its subagents' and its workflows' agents') were last written,
     /// and the time of their newest turn line. Subagent logs are only read when written after the prompt.
     private SessionActivity Activity(string path, FileInfo info, TurnPoint point, DateTimeOffset? asked)
     {
@@ -212,7 +212,7 @@ public sealed class SessionWatch(string projectsFolder, string? askFolder)
         try
         {
             if (Directory.Exists(sub))
-                foreach (var file in new DirectoryInfo(sub).EnumerateFiles("*.jsonl"))
+                foreach (var file in SessionMonitor.HelperLogs(sub))
                 {
                     var written = new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero);
                     if (written > write) write = written;

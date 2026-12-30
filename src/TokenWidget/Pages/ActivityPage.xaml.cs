@@ -106,7 +106,7 @@ public sealed partial class ActivityPage : Page
         null when metric.Percent == 0 => "Not used yet in this window",
         null => "At this pace you stay under the limit",
         { } left when left <= TimeSpan.Zero => "At the limit until it resets",
-        { } left => $"At this pace you reach the limit in {Duration(left)}",
+        { } left => $"At this pace you reach the limit in {ActivityReport.Duration(left)}",
     };
 
     private void ShowToday(ActivityReport r)
@@ -273,7 +273,7 @@ public sealed partial class ActivityPage : Page
         Fill(SessionsList, active.Select(s =>
             Row(ShortPath(s.Project),
                 $"Started {s.Started.ToLocalTime().ToString("t", CultureInfo.CurrentCulture)}, last answer {AppModel.Ago(now - s.LastAnswer)}",
-                Duration(now - s.Started))));
+                ActivityReport.Duration(now - s.Started))));
     }
 
     private Grid Tip(string text)
@@ -326,15 +326,6 @@ public sealed partial class ActivityPage : Page
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         return path.StartsWith(home, StringComparison.OrdinalIgnoreCase) ? "~" + path[home.Length..] : path;
     }
-
-    /// "12 min", "2 h 14 min", "3 d 4 h".
-    public static string Duration(TimeSpan span) => span.TotalMinutes switch
-    {
-        < 1 => "under a minute",
-        < 60 => $"{(int)span.TotalMinutes} min",
-        < 60 * 24 => span.Minutes == 0 ? $"{(int)span.TotalHours} h" : $"{(int)span.TotalHours} h {span.Minutes} min",
-        _ => $"{(int)span.TotalDays} d {span.Hours} h",
-    };
 
     private async void OnRescan(object sender, RoutedEventArgs e) => await App.Activity.ScanAsync();
 

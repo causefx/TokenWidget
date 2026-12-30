@@ -98,13 +98,18 @@ public class ClaudeSessionTests
             Log("a", Prompt("go", now.AddSeconds(-20)), Answer("tool_use", now.AddSeconds(-10)), Bookkeeping);
             Assert.Equal(ClaudeCodeState.NeedsApproval, watch.Check(now));
 
-            // A subagent asked, was approved and moved on: its log has a newer turn line.
-            var sub = Directory.CreateDirectory(Path.Combine(folder, "a", "subagents")).FullName;
-            // Claude Code marks every line of a subagent's log as a sidechain.
-            static string Side(string line) => "{\"isSidechain\":true," + line[1..];
-            File.WriteAllText(Path.Combine(sub, "agent-1.jsonl"), Side(Answer("tool_use", now.AddSeconds(-20))) + "\n" + Side(ToolResult(now.AddSeconds(-2))) + "\n");
-            Assert.Equal(ClaudeCodeState.Working, watch.Check(now));
-            Directory.Delete(Path.Combine(folder, "a"), recursive: true);
+            // A subagent asked, was approved and moved on: its log has a newer turn line. A workflow's agents
+            // have theirs in the run's own folder.
+            foreach (var where in new[] { "subagents", @"subagents\workflows\wf_1" })
+            {
+                var sub = Directory.CreateDirectory(Path.Combine(folder, "a", where)).FullName;
+                // Claude Code marks every line of a subagent's log as a sidechain.
+                static string Side(string line) => "{\"isSidechain\":true," + line[1..];
+                File.WriteAllText(Path.Combine(sub, "agent-1.jsonl"), Side(Answer("tool_use", now.AddSeconds(-20))) + "\n" + Side(ToolResult(now.AddSeconds(-2))) + "\n");
+                Assert.Equal(ClaudeCodeState.Working, watch.Check(now));
+                Directory.Delete(Path.Combine(folder, "a"), recursive: true);
+                Assert.Equal(ClaudeCodeState.NeedsApproval, watch.Check(now));
+            }
 
             // Approved in the main log: the result lands after the prompt.
             Log("a", Prompt("go", now.AddSeconds(-20)), Answer("tool_use", now.AddSeconds(-10)), ToolResult(now.AddSeconds(-1)));

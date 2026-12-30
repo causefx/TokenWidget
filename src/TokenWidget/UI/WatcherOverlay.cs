@@ -7,13 +7,15 @@ namespace TokenWidget.UI;
 /// The agent watchers on screen: a strip of small colored bars at the edge of the main display, one
 /// per live Claude Code session, that opens into cards under the pointer (TokenEater's overlay).
 /// A click on a card jumps to its session, a right click opens its menu, a drag moves the strip up
-/// or down.
+/// or down. Resting on a card with subagents opens a list of them beside it: a second window of the
+/// same kind, whose pointer messages feed the same rules, so the pointer moves freely between the two.
 ///
 /// A borderless layered window above everything, never activated. Windows lets clicks through a
 /// layered window wherever its pixels are fully transparent, so the strip takes the pointer only
 /// where it draws: the bars and a thin zone by the edge while closed, the cards once open.
 /// It lives on its own thread, which only draws, so a busy UI thread never makes it stutter. It hides
-/// when no session runs and while an app is full screen, and it never exists in test runs.
+/// when no session runs and while an app is full screen. Test runs have none, but for the self-test's
+/// own for a few seconds, with a pointer that is not the real one (Cursor).
 ///
 /// A timer runs only while something moves: the cards opening or closing, the glow of a session at
 /// work, the nudge of one that just finished. At rest with idle sessions it draws nothing.
@@ -22,16 +24,17 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
     /// OffsetEpx: how far the strip was dragged from the middle of the screen.
     public sealed record Content(IReadOnlyList<WatcherCard> Cards, WatcherLook Look, int OffsetEpx)
     {
-        /// What it draws, so the same sessions in the same states redraw nothing.
+        /// What it draws, and the process a click goes to (T3 Code changes a session's with nothing else
+        /// about it changed), so the same sessions in the same states redraw nothing.
         public string Key => string.Join("\n", Cards.Select(c =>
-            $"{c.Session.Id}|{c.Session.State}|{c.Session.GitBranch}|{c.Session.UserName}|{c.Session.Title}|{c.Session.ProjectPath}|{c.Session.ContextTokens}|{c.Session.ContextMax}|{c.Session.Source}|{c.AccountColor}|{string.Join(',', c.Session.Subagents)}")) + $"\n{Look}";
+            $"{c.Session.Id}|{c.Session.Pid}|{c.Session.State}|{c.Session.GitBranch}|{c.Session.UserName}|{c.Session.Title}|{c.Session.ProjectPath}|{c.Session.ContextTokens}|{c.Session.ContextMax}|{c.Session.Source}|{c.AccountColor}|{string.Join(',', c.Session.Subagents)}")) + $"\n{Look}";
     }
 
     private static WatcherOverlay? _live;          // one overlay per process; the window procedure finds it here
     private readonly Thread _thread;
     private readonly ManualResetEventSlim _ready = new();
     private Content? _content;
-    private nint _hwnd;
+    private nint _hwnd, _listHwnd;
 
     // Everything below belongs to the overlay's thread.
     private IReadOnlyList<WatcherCard> _cards = [];
@@ -40,8 +43,10 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
     private float _dpi = 1;
     private int _x, _y, _width, _height, _offset;
     private Win32.RECT _work;
-    private bool _shown, _hover, _open, _animating;
-    private Win32.POINT _pointer;                  // in the window
+    private bool _shown, _animating;
+    private bool _hover, _onList;                  // the pointer is on the strip or its list; on the list
+    private Win32.POINT _pointer;                  // in the strip's window
+    private readonly WatcherHover _over = new();   // what that does
     private bool _pressed, _dragging;
     private Win32.POINT _pressAt;                  // on the screen
     private int _pressOffset;
@@ -52,9 +57,14 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
     private WatcherBox[] _rects = [];
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private double _lastStep;
-    private PixelCanvas? _canvas;
-    private nint _dibDc, _dibBitmap, _dibOld;
-    private uint* _dibBits;
+    private readonly Surface _strip = new(), _panel = new();
+
+    // The list of one card's subagents.
+    private WatcherList? _list;                    // what it shows; null: it is not on screen
+    private string? _listFor;                      // whose subagents those are
+    private int _listX, _listY;
+    private float _listIn;                         // 0 to 1 as it fades in
+    private bool _listShown, _listPressed;
 
     /// A click on a session's card. Runs on the overlay's thread.
     public Action<WatchedSession>? Jump { get; set; }
@@ -65,6 +75,12 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
 
     /// The strip was dragged: its new distance from the middle of the screen, in epx.
     public Action<int>? Moved { get; set; }
+
+    /// Where the pointer is on the screen. The self-test moves one of its own, never the real one.
+    internal Func<Win32.POINT> Cursor { get; init; } = () => { Win32.GetCursorPos(out var at); return at; };
+
+    /// The two windows and whose subagents are listed, for the self-test. A list that only fades out is none.
+    internal (nint Strip, nint List, string? Listed) Probe => (_hwnd, _listHwnd, _list is not null && _listFor == _over.Listed ? _listFor : null);
 
     public WatcherOverlay()
     {
@@ -82,10 +98,10 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
         if (_hwnd != 0) PostMessageW(_hwnd, WM_APP_UPDATE, 0, 0);
     }
 
-    /// The card's menu closed. Any thread.
-    public void MenuClosed()
+    /// The card's menu closed. picked: with a command, which may have brought up a window. Any thread.
+    public void MenuClosed(bool picked)
     {
-        if (_hwnd != 0) PostMessageW(_hwnd, WM_APP_MENU, 0, 0);
+        if (_hwnd != 0) PostMessageW(_hwnd, WM_APP_MENU, picked ? 1 : 0, 0);
     }
 
     public void Dispose()
@@ -102,7 +118,10 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
         {
             var wc = new WNDCLASSEXW { cbSize = (uint)sizeof(WNDCLASSEXW), lpfnWndProc = &WndProc, hInstance = instance, lpszClassName = name, hCursor = LoadCursorW(0, IDC_ARROW) };
             RegisterClassExW(in wc);
-            _hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, name, null, WS_POPUP, 0, 0, 0, 0, 0, 0, instance, 0);
+            const uint style = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+            _hwnd = CreateWindowExW(style, name, null, WS_POPUP, 0, 0, 0, 0, 0, 0, instance, 0);
+            // Owned by the strip: always above it, and gone with it.
+            if (_hwnd != 0) _listHwnd = CreateWindowExW(style, name, null, WS_POPUP, 0, 0, 0, 0, _hwnd, 0, instance, 0);
         }
         _ready.Set();
         if (_hwnd == 0) { AgentLog.Line($"WATCHERS window failed: {Marshal.GetLastPInvokeError()}"); return; }
@@ -115,8 +134,8 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        _canvas?.Dispose();
-        FreeDib();
+        _strip.Dispose();
+        _panel.Dispose();
     }
 
     [UnmanagedCallersOnly]
@@ -132,38 +151,43 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
 
     private bool OnMessage(nint hwnd, uint message, nint wParam, nint lParam)
     {
+        if (hwnd != _hwnd) return hwnd == _listHwnd && hwnd != 0 && OnListMessage(message, lParam);
         switch (message)
         {
             case WM_TIMER when (nuint)wParam == StepTimer:
                 Step(hwnd);
                 return true;
+            case WM_TIMER when (nuint)wParam == ListTimer:
+                KillTimer(hwnd, ListTimer);
+                Repoint(hwnd);
+                return true;
             case WM_TIMER or WM_APP_UPDATE or WM_SETTINGCHANGE or WM_DISPLAYCHANGE:
                 Place(hwnd);
+                // Open, it may have moved under the pointer; and once a second, a leave that got lost must
+                // not keep the cards on the screen.
+                if (_over.Open && !_pressed) Repoint(hwnd);
                 return true;
             case WM_APP_MENU:
+                if (wParam != 0 && _menuFor is { } asked) _over.Clicked(asked);
                 _menuFor = null;
                 Place(hwnd);
                 Repoint(hwnd);
                 return true;
             case WM_MOUSEMOVE:
                 _pointer = new Win32.POINT { X = (short)(lParam & 0xFFFF), Y = (short)((lParam >> 16) & 0xFFFF) };
-                if (!_hover)
-                {
-                    _hover = true;
-                    var track = new TRACKMOUSEEVENT { cbSize = (uint)sizeof(TRACKMOUSEEVENT), dwFlags = TME_LEAVE, hwndTrack = hwnd };
-                    TrackMouseEvent(ref track);
-                }
+                (_hover, _onList) = (true, false);
+                Track(hwnd);
                 if (_pressed) Drag(hwnd);
-                if (!_dragging) Point(hwnd);
+                if (!_dragging) Animate(hwnd);
                 return true;
             case WM_MOUSELEAVE:
-                _hover = false;
-                if (!_pressed) Point(hwnd);
+                // Off the strip, or only over to its list.
+                if (!_pressed) Repoint(hwnd);
                 return true;
             case WM_LBUTTONDOWN:
                 _pressed = true;
                 _dragging = false;
-                Win32.GetCursorPos(out _pressAt);
+                _pressAt = Cursor();
                 _pressOffset = _offset;
                 SetCapture(hwnd);
                 return true;
@@ -176,19 +200,11 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
                     _dragging = false;
                     Moved?.Invoke((int)MathF.Round(_offset / _dpi));
                 }
-                else if (CardAt(_pointer.X, _pointer.Y) is { } clicked) Jump?.Invoke(clicked.Session);
+                else if (CardAt(_pointer.X, _pointer.Y) is { } clicked) Go(clicked);
                 Repoint(hwnd);
                 return true;
             case WM_RBUTTONUP:
-                if (_menuFor is null && CardAt((short)(lParam & 0xFFFF), (short)((lParam >> 16) & 0xFFFF)) is { } card && Menu is { } menu)
-                {
-                    // The cards hold as they are while the menu is up: the pointer is on the menu,
-                    // off the strip, and a scan must not move the card it was opened on.
-                    _menuFor = card.Session.Id;
-                    Animate(hwnd);
-                    Win32.GetCursorPos(out var at);
-                    menu(card.Session, at.X, at.Y);
-                }
+                if (CardAt((short)(lParam & 0xFFFF), (short)((lParam >> 16) & 0xFFFF)) is { } card) OpenMenu(card);
                 return true;
             case WM_MOUSEACTIVATE:
                 return true;
@@ -200,6 +216,78 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
                 return true;
         }
         return false;
+    }
+
+    /// The list stands for its card: a click on it jumps to the session, a right click opens the menu.
+    /// The unseen margin around it only keeps it open: a click there was meant for what lies under it.
+    private bool OnListMessage(uint message, nint lParam)
+    {
+        switch (message)
+        {
+            case WM_MOUSEMOVE:
+                (_hover, _onList) = (true, true);
+                Track(_listHwnd);
+                Animate(_hwnd);
+                return true;
+            case WM_MOUSELEAVE:
+                _listPressed = false;
+                if (!_pressed) Repoint(_hwnd);
+                return true;
+            case WM_LBUTTONDOWN:
+                _listPressed = Clicked() is not null;
+                return true;
+            case WM_LBUTTONUP:
+                if (_listPressed && Clicked() is { } clicked)
+                {
+                    Go(clicked);
+                    Repoint(_hwnd);
+                }
+                _listPressed = false;
+                return true;
+            case WM_RBUTTONUP:
+                if (Clicked() is { } card) OpenMenu(card);
+                return true;
+            case WM_MOUSEACTIVATE:
+            case WM_CLOSE:   // the strip's to close
+                return true;
+        }
+        return false;
+
+        WatcherCard? Clicked()
+        {
+            int x = (short)(lParam & 0xFFFF), y = (short)((lParam >> 16) & 0xFFFF);
+            var margin = WatcherArt.ListMargin * _dpi;
+            if (_list is not { } list || x < margin || y < margin || x >= list.Width - margin || y >= list.Height - margin) return null;
+            return _cards.Where(c => c.Session.Id == _over.Listed).Select(c => (WatcherCard?)c).FirstOrDefault();
+        }
+    }
+
+    /// To the card's session, its list out of the way of the window that comes up.
+    private void Go(WatcherCard card)
+    {
+        _over.Clicked(card.Session.Id);
+        Jump?.Invoke(card.Session);
+    }
+
+    /// Asks for one WM_MOUSELEAVE once the pointer leaves the window. Only for a pointer that is on it:
+    /// Windows answers at once otherwise.
+    private static void Track(nint hwnd)
+    {
+        var track = new TRACKMOUSEEVENT { cbSize = (uint)sizeof(TRACKMOUSEEVENT), dwFlags = TME_LEAVE, hwndTrack = hwnd };
+        TrackMouseEvent(ref track);
+    }
+
+    private void OpenMenu(WatcherCard card)
+    {
+        if (_menuFor is not null || Menu is not { } menu) return;
+        // The cards hold as they are while the menu is up, and so does this card's list: the pointer is
+        // on the menu, off the strip, and a scan must not move the card it was opened on.
+        _menuFor = card.Session.Id;
+        if (_over.Listed != _menuFor) _over.CloseList();
+        KillTimer(_hwnd, ListTimer);
+        Animate(_hwnd);
+        var at = Cursor();
+        menu(card.Session, at.X, at.Y);
     }
 
     /// Takes the content in, finds the main display's work area, and puts the strip at its edge.
@@ -232,6 +320,7 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
             if (key != _key)
             {
                 Notice(cards);
+                _over.Keep(_cards, _rects, _height, cards);
                 (_cards, _look, _key) = (cards, look, key);
                 changed = true;
             }
@@ -242,17 +331,27 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
             }
         }
 
-        var (width, height) = WatcherArt.Box(_cards.Count, _look, dpi);
+        var (width, height) = _over.Box(_cards, _look, dpi);
         var x = _look.LeftSide ? work.Left : work.Right - width;
         var y = Clamp(work, height, dpi);
         if (x != _x || y != _y || width != _width || height != _height || dpi != _dpi || !Same(work, _work)) changed = true;
+        // The window goes to another place, not the pointer: where it is in there now.
+        _pointer = new Win32.POINT { X = _pointer.X + _x - x, Y = _pointer.Y + _y - y };
         (_x, _y, _width, _height, _dpi, _work) = (x, y, width, height, dpi, work);
 
-        if (!changed && _shown) return;
+        if (!changed && _shown)
+        {
+            // Its times go on.
+            if (_list is not null) PlaceList();
+            return;
+        }
+        // Its session ended, or the last of its subagents did.
+        if (_over.Listed is { } listed && !_cards.Any(c => c.Session.Id == listed && c.Session.Subagents.Count > 0)) _over.CloseList();
         var wasShown = _shown;
         _shown = true;
         Render(hwnd);
         if (!wasShown) ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        if (_list is not null) PlaceList();
         Animate(hwnd);
     }
 
@@ -301,60 +400,66 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
         if (!_shown) return;
         KillTimer(hwnd, StepTimer);
         _animating = false;
+        CloseList();
         ShowWindow(hwnd, SW_HIDE);
-        (_shown, _hover, _open, _pressed, _dragging) = (false, false, false, false, false);
+        _over.Reset();
+        (_shown, _hover, _onList, _pressed, _dragging) = (false, false, false, false, false);
         _key = "";
         _proximity.Clear();
     }
 
-    /// The pointer moved (or left): is it where the strip takes it, and so open?
-    private void Point(nint hwnd)
+    /// What the pointer is on, and what follows: whether the cards are open, and whose subagents to list.
+    private void Look(nint hwnd)
     {
-        if (_menuFor is not null) return;
-        var open = _hover && WatcherArt.Takes(_pointer.X, _pointer.Y, _open, _rects, _look, _dpi, _width);
-        if (open && !_open) _nudging.Clear();   // looked at
-        var redraw = open != _open;             // the zone that takes the pointer changes with it
-        _open = open;
-        if (redraw && !AnimationsOn()) Render(hwnd);
-        Animate(hwnd);
+        if (_menuFor is not null || _dragging) return;
+        var was = _over.Open;
+        if (_over.Look(_hover && !_onList ? _pointer : null, _onList, _cards, _rects, _look, _dpi, _width, _height, _clock.Elapsed) is { } wait) SetTimer(hwnd, ListTimer, (uint)wait.TotalMilliseconds + 1, 0);
+        else KillTimer(hwnd, ListTimer);
+        if (_over.Open && !was) _nudging.Clear();   // looked at
     }
 
-    /// After a click, a drag or a menu, the pointer may be anywhere: look where it is now.
+    /// After a click, a drag or a menu, and when it left a window, the pointer may be anywhere: look
+    /// where it is now. While a menu is up it is on that, and everything holds until MenuClosed.
     private void Repoint(nint hwnd)
     {
-        Win32.GetCursorPos(out var at);
+        if (_menuFor is not null) return;
+        var at = Cursor();
         _pointer = new Win32.POINT { X = at.X - _x, Y = at.Y - _y };
-        _hover = WindowFromPoint(at) == hwnd;
-        Point(hwnd);
+        var under = Win32.WindowFromPoint(at);
+        var was = _onList;
+        _onList = under == _listHwnd && under != 0 && _listFor is not null && _listFor == _over.Listed;
+        _hover = _onList || under == hwnd;
+        // Off the list and not toward the strip, where it may be on its way to a card: done with it.
+        if (was && !_hover && (_pointer.X < 0 || _pointer.X >= _width)) _over.CloseList();
+        Animate(hwnd);
     }
 
     /// A press that moves more than a few pixels drags the strip up or down.
     private void Drag(nint hwnd)
     {
-        Win32.GetCursorPos(out var at);
-        var moved = at.Y - _pressAt.Y;
+        var moved = Cursor().Y - _pressAt.Y;
         if (!_dragging && Math.Abs(moved) < 10 * _dpi) return;
         _dragging = true;
+        CloseList();
         _offset = _pressOffset + moved;
         _y = Clamp(_work, _height, _dpi);
         Render(hwnd);
     }
 
-    /// The card at a point in the window, once it is open enough to read.
+    /// The card at a point in the window, or whose marks are there, once it is open enough to read.
     private WatcherCard? CardAt(int x, int y)
     {
-        for (var i = 0; i < _rects.Length && i < _cards.Count; i++)
-            if (_rects[i].Has(x, y) && _proximity.GetValueOrDefault(_cards[i].Session.Id) > 0.3f) return _cards[i];
-        return null;
+        if (WatcherArt.Under(x, y, open: true, _cards, _rects, _look, _dpi, _width) is not { } i || _proximity.GetValueOrDefault(_cards[i].Session.Id) <= 0.3f) return null;
+        var r = _rects[i];   // not between two, nor between it and the edge of the screen
+        return y >= r.Y && y < r.Bottom && (_look.LeftSide ? x >= r.X : x < r.Right) ? _cards[i] : null;
     }
 
     /// How open each card should be right now.
-    private float[] Targets()
-    {
-        if (_menuFor is { } menu) return [.. _cards.Select(c => c.Session.Id == menu ? 1f : WatcherArt.OpenProximity)];
-        if (!_open) return new float[_cards.Count];
-        return WatcherArt.Proximities(_cards.Count, _pointer.X, _pointer.Y, open: true, _look, _dpi, _width, _height);
-    }
+    private float[] Targets() =>
+        // The card a menu was opened on stands out, unless its list is beside it: then nothing moves.
+        _menuFor is { } one && _over.Listed is null
+            ? [.. _cards.Select(c => c.Session.Id == one ? 1f : WatcherArt.OpenProximity)]
+            : _over.Targets(_cards.Count, _look, _dpi);
 
     /// Starts the frame timer when something has to move.
     private void Animate(nint hwnd)
@@ -377,19 +482,24 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
         var elapsed = Math.Clamp(now - _lastStep, 0, 0.1);
         _lastStep = now;
         var lively = _look.Animations && AnimationsOn();
+        Look(hwnd);
         var targets = Targets();
-        var moving = false;
+        var share = lively ? (float)(1 - Math.Exp(-elapsed / 0.055)) : 1;
+        var (moving, closed) = (false, true);
         for (var i = 0; i < _cards.Count; i++)
         {
             var id = _cards[i].Session.Id;
             var at = _proximity.GetValueOrDefault(id);
             var to = targets[i];
-            var next = lively ? at + (to - at) * (float)(1 - Math.Exp(-elapsed / 0.055)) : to;
+            var next = at + (to - at) * share;
             if (MathF.Abs(to - next) < 0.004f) next = to;
             else moving = true;
+            closed &= next == 0;
             _proximity[id] = next;
         }
+        _over.Settle(_cards, _look, _dpi, share, closed);
         Render(hwnd);
+        moving |= StepList(elapsed, lively);
         var pulsing = lively && Pulses();
         if (moving) SetTimer(hwnd, StepTimer, 15, 0);
         else if (pulsing) SetTimer(hwnd, StepTimer, 50, 0);
@@ -430,43 +540,132 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
     private void Render(nint hwnd)
     {
         if (_width <= 0 || _height <= 0) return;
-        if (_canvas is null || _canvas.Width != _width || _canvas.Height != _height)
-        {
-            _canvas?.Dispose();
-            _canvas = new PixelCanvas(_width, _height);
-            FreeDib();
-            var header = new Win32.BITMAPINFOHEADER { biSize = (uint)sizeof(Win32.BITMAPINFOHEADER), biWidth = _width, biHeight = -_height, biPlanes = 1, biBitCount = 32 };
-            var dc = Win32.GetDC(0);
-            _dibDc = Win32.CreateCompatibleDC(dc);
-            Win32.ReleaseDC(0, dc);
-            _dibBitmap = Win32.CreateDIBSection(_dibDc, ref header, 0, out var bits, 0, 0);
-            _dibBits = (uint*)bits;
-            _dibOld = Win32.SelectObject(_dibDc, _dibBitmap);
-        }
-        _rects = WatcherArt.Draw(_canvas, _cards, Poses(), _look, _dpi, _open || _menuFor is not null);
-        _canvas.Flush();
-        Buffer.MemoryCopy(_canvas.Pixels, _dibBits, _width * _height * 4L, _width * _height * 4L);
-
-        var screen = Win32.GetDC(0);
-        try
-        {
-            var position = new Win32.POINT { X = _x, Y = _y };
-            var size = new SIZE { Width = _width, Height = _height };
-            var source = new Win32.POINT();
-            var blend = new BLENDFUNCTION { BlendOp = 0, SourceConstantAlpha = 255, AlphaFormat = 1 /* AC_SRC_ALPHA */ };
-            UpdateLayeredWindow(hwnd, screen, &position, &size, _dibDc, &source, 0, &blend, 2 /* ULW_ALPHA */);
-        }
-        finally { Win32.ReleaseDC(0, screen); }
+        var poses = Poses();
+        _rects = WatcherArt.Draw(_strip.Canvas(_width, _height), _cards, poses, _look, _dpi, _over.Open || _menuFor is not null, _over.Shift(_cards, poses, _look, _dpi));
+        _strip.Show(hwnd, _x, _y);
     }
 
-    private void FreeDib()
+    /// One frame of the list: it fades in sliding out of its card, and fades out. True while it does.
+    private bool StepList(double elapsed, bool lively)
     {
-        if (_dibDc == 0) return;
-        Win32.SelectObject(_dibDc, _dibOld);
-        Win32.DeleteObject(_dibBitmap);
-        Win32.DeleteDC(_dibDc);
-        (_dibDc, _dibBitmap, _dibOld) = (0, 0, 0);
-        _dibBits = null;
+        if (_over.Listed is { } open && _listFor != open)
+        {
+            HideList();   // another card's
+            _listFor = open;
+            PlaceList();
+        }
+        if (_list is null) return false;
+        var to = _listFor == _over.Listed ? 1f : 0f;
+        if (_listIn == to && to > 0) return false;
+        var step = lively ? (float)(elapsed / 0.12) : 1;
+        _listIn = to > _listIn ? MathF.Min(to, _listIn + step) : MathF.Max(to, _listIn - step);
+        if (_listIn <= 0 && to <= 0) { HideList(); return false; }   // its first frame may be at 0 as well
+        ShowList();
+        return _listIn != to;
+    }
+
+    /// Lays the list out beside its card, and draws it when anything it says changed.
+    private void PlaceList()
+    {
+        if (_listFor != _over.Listed) return;   // on its way out
+        var index = -1;
+        for (var i = 0; i < _cards.Count; i++)
+            if (_cards[i].Session.Id == _listFor) index = i;
+        if (index < 0 || _cards[index].Session.Subagents.Count == 0) return;
+        // The panel stays 8 epx clear of the screen's edges; its window reaches past that, unseen.
+        var past = (int)((WatcherArt.ListMargin - WatcherArt.PadEdge) * _dpi);
+        var list = WatcherArt.List(_cards[index], _look, _dpi, _work.Height + 2 * past, DateTimeOffset.Now);
+        // It never gets narrower while it is read, nor shorter under the pointer: with a row less at each
+        // end, a pointer on the first would be off it.
+        if (_list is not null) list = list with { Width = Math.Max(list.Width, _list.Width), Height = _onList ? Math.Max(list.Height, _list.Height) : list.Height };
+        WatcherPose[] poses = [.. Targets().Select(p => new WatcherPose(p))];
+        var (left, top) = WatcherArt.ListAt(index, _cards, poses, list, _look, _dpi, _width, _height, _over.Shift(_cards, poses, _look, _dpi));
+        var x = _x + (int)MathF.Round(left);
+        var y = Math.Clamp(_y + (int)MathF.Round(top), _work.Top - past, Math.Max(_work.Top - past, _work.Bottom + past - list.Height));
+        if (list.Same(_list) && x == _listX && y == _listY) return;
+        var redraw = !list.Same(_list);
+        (_list, _listX, _listY) = (list, x, y);
+        if (redraw) WatcherArt.DrawList(_panel.Canvas(list.Width, list.Height), _cards[index], list, _look, _dpi);
+        if (_listIn > 0) ShowList();
+    }
+
+    private void ShowList()
+    {
+        var eased = 1 - (1 - _listIn) * (1 - _listIn);
+        var slide = (int)MathF.Round((1 - eased) * 8 * _dpi);
+        _panel.Show(_listHwnd, _look.LeftSide ? _listX - slide : _listX + slide, _listY, (byte)MathF.Round(eased * 255));
+        if (!_listShown) ShowWindow(_listHwnd, SW_SHOWNOACTIVATE);
+        _listShown = true;
+    }
+
+    /// Takes the list off the screen, once it has faded out.
+    private void HideList()
+    {
+        if (_listShown) ShowWindow(_listHwnd, SW_HIDE);
+        if (_onList) _hover = false;   // nothing is left under the pointer
+        (_list, _listFor, _listIn, _listShown, _onList, _listPressed) = (null, null, 0, false, false, false);
+    }
+
+    /// No list any more, at once: the strip is dragged or hidden.
+    private void CloseList()
+    {
+        _over.CloseList();
+        KillTimer(_hwnd, ListTimer);
+        HideList();
+    }
+
+    /// A layered window's picture: a canvas to draw on, and the bitmap Windows takes it from.
+    private sealed class Surface : IDisposable
+    {
+        private PixelCanvas? _canvas;
+        private nint _dc, _bitmap, _old;
+        private uint* _bits;
+
+        /// The canvas at this size: the one there is, or a new one.
+        public PixelCanvas Canvas(int width, int height)
+        {
+            if (_canvas is { } same && same.Width == width && same.Height == height) return same;
+            Dispose();
+            var header = new Win32.BITMAPINFOHEADER { biSize = (uint)sizeof(Win32.BITMAPINFOHEADER), biWidth = width, biHeight = -height, biPlanes = 1, biBitCount = 32 };
+            var dc = Win32.GetDC(0);
+            _dc = Win32.CreateCompatibleDC(dc);
+            Win32.ReleaseDC(0, dc);
+            _bitmap = Win32.CreateDIBSection(_dc, ref header, 0, out var bits, 0, 0);
+            _bits = (uint*)bits;
+            _old = Win32.SelectObject(_dc, _bitmap);
+            return _canvas = new PixelCanvas(width, height);
+        }
+
+        /// Hands what was drawn to a window, at a place on the screen.
+        public void Show(nint hwnd, int x, int y, byte alpha = 255)
+        {
+            if (_canvas is not { } canvas) return;
+            canvas.Flush();
+            var bytes = canvas.Width * canvas.Height * 4L;
+            Buffer.MemoryCopy(canvas.Pixels, _bits, bytes, bytes);
+            var screen = Win32.GetDC(0);
+            try
+            {
+                var position = new Win32.POINT { X = x, Y = y };
+                var size = new SIZE { Width = canvas.Width, Height = canvas.Height };
+                var source = new Win32.POINT();
+                var blend = new BLENDFUNCTION { BlendOp = 0, SourceConstantAlpha = alpha, AlphaFormat = 1 /* AC_SRC_ALPHA */ };
+                UpdateLayeredWindow(hwnd, screen, &position, &size, _dc, &source, 0, &blend, 2 /* ULW_ALPHA */);
+            }
+            finally { Win32.ReleaseDC(0, screen); }
+        }
+
+        public void Dispose()
+        {
+            _canvas?.Dispose();
+            _canvas = null;
+            if (_dc == 0) return;
+            Win32.SelectObject(_dc, _old);
+            Win32.DeleteObject(_bitmap);
+            Win32.DeleteDC(_dc);
+            (_dc, _bitmap, _old) = (0, 0, 0);
+            _bits = null;
+        }
     }
 
     /// Windows' "Animation effects" (Settings > Accessibility > Visual effects).
@@ -477,7 +676,7 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
     }
 
     /// A full-screen app or a presentation: nothing floats over it.
-    private static bool FullScreenAppRunning() =>
+    internal static bool FullScreenAppRunning() =>
         SHQueryUserNotificationState(out var state) == 0 && state is 2 or 3 or 4;   // BUSY, D3D_FULL_SCREEN, PRESENTATION_MODE
 
     private const uint WS_POPUP = 0x80000000;
@@ -485,7 +684,7 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
     private const uint WM_DESTROY = 0x2, WM_CLOSE = 0x10, WM_SETTINGCHANGE = 0x1A, WM_DISPLAYCHANGE = 0x7E, WM_TIMER = 0x113;
     private const uint WM_MOUSEMOVE = 0x200, WM_LBUTTONDOWN = 0x201, WM_LBUTTONUP = 0x202, WM_RBUTTONUP = 0x205, WM_MOUSELEAVE = 0x2A3, WM_MOUSEACTIVATE = 0x21;
     private const uint WM_APP_UPDATE = 0x8001, WM_APP_MENU = 0x8002, TME_LEAVE = 0x2, SPI_GETCLIENTAREAANIMATION = 0x1042;
-    private const nuint PlaceTimer = 1, StepTimer = 2;
+    private const nuint PlaceTimer = 1, StepTimer = 2, ListTimer = 3;
     private const int SW_HIDE = 0, SW_SHOWNOACTIVATE = 4;
     private const nint MA_NOACTIVATE = 3, IDC_ARROW = 32512;
 
@@ -527,7 +726,6 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool TrackMouseEvent(ref TRACKMOUSEEVENT track);
     [LibraryImport("user32.dll")] private static partial nint SetCapture(nint hwnd);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static partial bool ReleaseCapture();
-    [LibraryImport("user32.dll")] private static partial nint WindowFromPoint(Win32.POINT point);
     [LibraryImport("user32.dll")] private static partial nint LoadCursorW(nint instance, nint name);
     [LibraryImport("shell32.dll")] private static partial int SHQueryUserNotificationState(out int state);
 }

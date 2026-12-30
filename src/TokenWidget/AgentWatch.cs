@@ -149,6 +149,9 @@ public sealed class AgentWatch(AppModel model, DispatcherQueue ui)
     }
 
     /// The strip's cards for the sessions running now.
-    internal static IReadOnlyList<WatcherCard> Cards(AppModel model) =>
-        [.. model.Sessions.Select(s => new WatcherCard(s, AccountColor(model, s)))];
+    internal static IReadOnlyList<WatcherCard> Cards(AppModel model)
+    {
+        var colors = model.HasSeveralAccounts ? model.Accounts.ToDictionary(a => a.Account.Id, a => ClawdColors.Of(model, a) ?? ClawdColors.Coral) : null;
+        return [.. model.Sessions.Select(s => new WatcherCard(s, AccountColor(model, s), colors))];
+    }
 }

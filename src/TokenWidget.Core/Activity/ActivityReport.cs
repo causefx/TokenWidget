@@ -73,6 +73,15 @@ public sealed record ActivityReport(
     public double? TodayCacheHitRate => (TodayInput + TodayCacheRead + TodayCacheWrite) is > 0 and var all ? (double)TodayCacheRead / all : null;
     public DayStreak Streak => DayStreak.Of(Year);
 
+    /// "12 min", "2 h 14 min", "3 d 4 h".
+    public static string Duration(TimeSpan span) => span.TotalMinutes switch
+    {
+        < 1 => "under a minute",
+        < 60 => $"{(int)span.TotalMinutes} min",
+        < 60 * 24 => span.Minutes == 0 ? $"{(int)span.TotalHours} h" : $"{(int)span.TotalHours} h {span.Minutes} min",
+        _ => $"{(int)span.TotalDays} d {span.Hours} h",
+    };
+
     public static ActivityReport Empty(DateTimeOffset now) =>
         Build([], now, TimeZoneInfo.Local, CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek);
 

@@ -117,7 +117,11 @@ public static class Snapshot
         }
         if (only is null || only.Contains("watchers") || only.Contains("settings-watchers") || only.Contains("settings"))
         {
-            foreach (var dark in new[] { false, true }) WriteWatcherSheet(dark, Path.Combine(dir, $"watchers-{(dark ? "dark" : "light")}.png"));
+            foreach (var dark in new[] { false, true })
+            {
+                WriteWatcherSheet(dark, Path.Combine(dir, $"watchers-{(dark ? "dark" : "light")}.png"));
+                WriteSubagentSheet(dark, Path.Combine(dir, $"watchers-subagents-{(dark ? "dark" : "light")}.png"));
+            }
         }
         if (only is null || only.Any(o => o.StartsWith("settings", StringComparison.Ordinal)))
         {
@@ -431,6 +435,79 @@ public static class Snapshot
         }
         File.WriteAllBytes(path, Widgets.BarImage.Png(sheet.ToRgba(), sheet.Width, sheet.Height));
         AgentLog.Line($"SNAPSHOT {path}");
+    }
+
+    /// The list of a card's subagents beside the open strip, as the pointer on the card shows it. Neon:
+    /// three tasks T3 Code handed out, one on another account. Frost: Claude Code's own, one of them
+    /// with subagents, one with no task, one nothing is known about. The same on the left edge, in
+    /// simple mode at 150 %, and with more of them than there is room for.
+    private static void WriteSubagentSheet(bool dark, string path)
+    {
+        var frost = WatcherLook.Default;
+        var neon = frost with { Style = WatcherStyle.Neon, Titles = WatcherTitles.ProjectAndBranch };
+        var now = DateTimeOffset.Now;
+        WatchedSubagent One(string kind, SessionState? state, string? task, string? model, double minutes, int level = 0, string? account = null) =>
+            new(kind, state) { Task = task, Model = model, Since = minutes < 0 ? null : now.AddMinutes(-minutes), Level = level, Account = account };
+        WatchedSubagent[] delegated =
+        [
+            One(T3CodeThreads.Kind, SessionState.ToolExec, "3D models: lighthouse and harbor crane", "claude-opus-5-6", 17),
+            One(T3CodeThreads.Kind, SessionState.Thinking, "3D models: rowing boat", "claude-opus-5-6", 16, account: ""),
+            One(T3CodeThreads.Kind, null, "Texture pass", "gemini-4-hydrogen", 3),
+        ];
+        WatchedSubagent[] own =
+        [
+            One("general-purpose", SessionState.Subagent, "Compare the three checkout flows and list what differs between them", "claude-opus-5-6", 134),
+            One("Explore", SessionState.ToolExec, "Find every checkout form", "claude-haiku-5-5", 12, level: 1),
+            One("Explore", SessionState.Waiting, "Check how tax is rounded", "claude-haiku-5-5", 0.4, level: 1),
+            One("web-fetch", SessionState.Thinking, null, null, -1),
+            One("", null, null, null, 2),
+        ];
+        var many = Enumerable.Range(1, 14).Select(i => One("Workflow", i % 3 == 0 ? SessionState.ToolExec : SessionState.Thinking, $"review:part-{i}", "claude-sonnet-5-6", 30 - i)).ToArray();
+        IReadOnlyList<WatcherCard> With(int index, WatchedSubagent[] subagents, bool accounts = false)
+        {
+            var colors = new Dictionary<string, uint> { [""] = ClawdColors.Coral, ["work"] = ClawdColors.Others[0] };
+            return [.. WatcherArt.Samples(accounts).Take(4).Select((c, i) => c with { AccountColors = colors, Session = c.Session with { Subagents = i == index ? subagents : i == 2 ? c.Session.Subagents : [] } })];
+        }
+        PixelCanvas[] scenes =
+        [
+            Listed(With(1, delegated, accounts: true), 1, neon, 1),
+            Listed(With(0, own), 0, frost, 1),
+            Listed(With(3, own), 3, frost with { LeftSide = true }, 1),
+            Listed(With(0, own), 0, neon with { Detailed = false }, 1.5f),
+            Listed(With(1, many), 1, frost, 1, room: 330),
+        ];
+        using var sheet = new PixelCanvas(24 + scenes.Sum(c => c.Width + 24), 48 + scenes.Max(c => c.Height));
+        sheet.Clear(dark ? 0xFF202020u : 0xFFE4E4E4u);
+        var x = 24;
+        foreach (var scene in scenes)
+        {
+            Blit(sheet, scene, x, 24);
+            x += scene.Width + 24;
+            scene.Dispose();
+        }
+        File.WriteAllBytes(path, Widgets.BarImage.Png(sheet.ToRgba(), sheet.Width, sheet.Height));
+        AgentLog.Line($"SNAPSHOT {path}");
+
+        PixelCanvas Listed(IReadOnlyList<WatcherCard> cards, int index, WatcherLook look, float dpi, float room = 2000)
+        {
+            // As under a pointer that rests on the middle of the card, having come in on its bar.
+            var (width, height) = WatcherArt.Box(cards.Count, look, dpi);
+            using var strip = new PixelCanvas(width, height);
+            var bar = WatcherArt.Rects([.. cards.Select(_ => new WatcherPose(0))], look, dpi, width, height)[index];
+            WatcherPose[] poses = [.. WatcherArt.Proximities(cards.Count, index, look, dpi).Select(p => new WatcherPose(p))];
+            var card = WatcherArt.Rects(poses, look, dpi, width, height)[index];
+            var shift = bar.Y + bar.Height / 2 - card.Y - card.Height / 2;
+            WatcherArt.Draw(strip, cards, poses, look, dpi, open: true, shift);
+            var list = WatcherArt.List(cards[index], look, dpi, room, now);
+            using var panel = new PixelCanvas(list.Width, list.Height);
+            WatcherArt.DrawList(panel, cards[index], list, look, dpi);
+            var (left, top) = WatcherArt.ListAt(index, cards, poses, list, look, dpi, width, height, shift);
+            int fromX = (int)Math.Min(0, MathF.Round(left)), fromY = (int)Math.Min(0, MathF.Round(top));
+            var scene = new PixelCanvas(Math.Max(width, (int)left + list.Width) - fromX, Math.Max(height, (int)top + list.Height) - fromY);
+            Blit(scene, strip, -fromX, -fromY);
+            Blit(scene, panel, (int)MathF.Round(left) - fromX, (int)MathF.Round(top) - fromY);
+            return scene;
+        }
     }
 
     /// Draws one premultiplied canvas over another, optionally magnified (nearest pixel).

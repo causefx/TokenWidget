@@ -30,7 +30,7 @@ public class SessionTailTests
         Assert.Equal(@"C:\code\web-app", info.Cwd);
         Assert.Equal("feature/login", info.GitBranch);
         Assert.Equal("claude-opus-5-5", info.Model);
-        Assert.Equal("Fix the login page", info.Title);
+        Assert.Equal(("Fix the login page", "Fix the login page"), (info.Title, info.Name));
         Assert.Equal(12 + 3000 + 90_000, info.ContextTokens);
     }
 
@@ -48,6 +48,14 @@ public class SessionTailTests
         Assert.Equal(SessionState.Thinking, Read(Answer("end_turn", T.AddMinutes(-3)), Prompt("next", T))!.State);
         Assert.Equal(SessionState.Thinking, Read(Tool("Bash", T.AddSeconds(-5)), ToolResult(T))!.State);
         Assert.Equal(SessionState.Thinking, Read(Prompt("go", T.AddSeconds(-2)), Answer("", T))!.State);
+    }
+
+    [Fact]
+    public void ASubagentsAnswerGivenAsAToolCallEndsItsTurn()
+    {
+        var last = ToolResult(T).Replace("\"type\":\"user\",", "\"type\":\"user\",\"toolEndsTurn\":true,");
+        Assert.Equal(SessionState.Idle, Read(Tool("StructuredOutput", T.AddSeconds(-1)), last)!.State);
+        Assert.Equal(SessionState.Thinking, Read(Tool("StructuredOutput", T.AddSeconds(-1)), last, Prompt("one more thing", T.AddSeconds(5)))!.State);
     }
 
     /// One answer's calls and their results, with the ids Claude Code gives them.
@@ -128,9 +136,12 @@ public class SessionTailTests
     public void ACutFirstLineAndBookkeepingAloneSayNothing()
     {
         Assert.Null(Read("pe\":\"assistant\",\"message\":{}}", """{"type":"last-prompt","lastPrompt":"x"}"""));
+        // A title Claude Code made up is no name someone gave.
         var titled = Read("""{"type":"ai-title","aiTitle":"Refactor the poller"}""")!;
         Assert.Null(titled.State);
-        Assert.Equal("Refactor the poller", titled.Title);
+        Assert.Equal(("Refactor the poller", null), (titled.Title, titled.Name));
+        titled = Read("""{"type":"custom-title","customTitle":"Poller"}""", """{"type":"ai-title","aiTitle":"Refactor the poller"}""")!;
+        Assert.Equal(("Refactor the poller", "Poller"), (titled.Title, titled.Name));
     }
 }
 
@@ -218,6 +229,40 @@ public class WatcherRuleTests
         // One of them waits for the other, its own subagent.
         Assert.Equal(new("2 subagents", null, "2 agents", WatcherStatus.Thinking), Line(SessionState.Subagent, SessionState.Thinking));
         Assert.Equal(new("Working", "1 subagent", "+1"), Watchers.StateLine(waits with { Subagents = Do(SessionState.Thinking) }, detailed: false));
+    }
+
+    [Fact]
+    public void ASubagentsRowSaysItsTaskWhatItDoesAndForHowLong()
+    {
+        static SubagentRow Row(WatchedSubagent subagent, bool detailed = true) => Watchers.Row(subagent, detailed, T);
+        var finds = new WatchedSubagent("Explore", SessionState.ToolExec) { Task = "Find the login page", Model = "claude-haiku-5-5", Since = T.AddMinutes(-12), Level = 1 };
+        Assert.Equal(new("Find the login page", WatcherStatus.Executing, "Executing", "Explore · Haiku 5.5", "12 min", 1), Row(finds));
+        Assert.Equal(new("Find the login page", WatcherStatus.Working, "Working", "Explore · Haiku 5.5", "12 min", 1), Row(finds, detailed: false));
+        // No task: its kind is the title, and not said twice. Nothing known at all still is a subagent.
+        Assert.Equal(new("Explore", WatcherStatus.Executing, "Executing", "Haiku 5.5", "12 min", 1), Row(finds with { Task = null }));
+        Assert.Equal(new("Subagent", WatcherStatus.Working, "Working", null, null), Row(new("", null)));
+        Assert.Equal("work", Row(finds with { Account = "work" }).Account);
+        Assert.Equal((WatcherStatus.Subagent, "Running subagents"), (Row(finds with { State = SessionState.Subagent }).Status, Row(finds with { State = SessionState.Subagent }).Doing));
+        Assert.Equal((WatcherStatus.NeedsYou, "Needs you"), (Row(finds with { State = SessionState.Waiting }, detailed: false).Status, Row(finds with { State = SessionState.Waiting }, detailed: false).Doing));
+    }
+
+    [Theory]
+    [InlineData(-3, "<1 min")]
+    [InlineData(59, "<1 min")]
+    [InlineData(60, "1 min")]
+    [InlineData(3599, "59 min")]
+    [InlineData(3600, "1 h")]
+    [InlineData(8040, "2 h 14 min")]
+    [InlineData(273600, "3 d 4 h")]
+    public void TheTimeASubagentTookIsShort(int seconds, string expected) => Assert.Equal(expected, Watchers.Elapsed(TimeSpan.FromSeconds(seconds)));
+
+    [Fact]
+    public void ATaskIsOneLine()
+    {
+        Assert.Null(Watchers.OneLine(null));
+        Assert.Null(Watchers.OneLine(" \r\n\t"));
+        Assert.Equal("Find the login page", Watchers.OneLine("  Find the\r\n\tlogin  page\n"));
+        Assert.Equal(160, Watchers.OneLine(new string('x', 5000))!.Length);
     }
 
     [Fact]
@@ -318,7 +363,7 @@ public sealed class SessionMonitorTests : IDisposable
         Declare(root, 200, "api", "busy", T.AddMinutes(-10));
         Declare(root, 100, "web", "idle", T.AddMinutes(-50), name: "Checkout", entry: "claude-vscode");
         var web = Log(root, "C--code-web", "web", T.AddMinutes(-2), Answer("web", "end_turn", T.AddMinutes(-2)), """{"type":"custom-title","customTitle":"Fix checkout"}""");
-        Log(root, "C--code-api", "api", T.AddSeconds(-3), Answer("api", "tool_use", T.AddSeconds(-3), "Bash"));
+        Log(root, "C--code-api", "api", T.AddSeconds(-3), """{"type":"custom-title","customTitle":"Rate limits"}""", Answer("api", "tool_use", T.AddSeconds(-3), "Bash"));
 
         var sessions = Monitor().Scan([root], T);
 
@@ -336,6 +381,8 @@ public sealed class SessionMonitorTests : IDisposable
         Assert.Equal(T.AddMinutes(-2), first.LastUpdate);
         Assert.Equal(SessionState.ToolExec, sessions[1].State);
         Assert.Equal(@"C:\code\api", sessions[1].ProjectPath);
+        // Whether someone gave a session its name is for the registry to say (T3 Code's aside).
+        Assert.Null(sessions[1].UserName);
     }
 
     [Fact]
@@ -397,17 +444,18 @@ public sealed class SessionMonitorTests : IDisposable
     }
 
     /// A subagent's log, its lines marked as Claude Code marks them, and the file next to it that says
-    /// its kind and, once done, that it finished.
-    private static string Helper(SessionRoot root, string session, string id, DateTimeOffset at, string line, string? kind, bool finished = false)
+    /// its kind, its task and, once done, that it finished: written when it starts, and again at the end.
+    private static string Helper(SessionRoot root, string session, string id, DateTimeOffset at, string line, string? kind, bool finished = false, string? task = "x", DateTimeOffset? since = null, string run = "", string more = "")
     {
-        var log = Path.Combine(root.ProjectsFolder, "C--code-" + session, session, "subagents", $"agent-{id}.jsonl");
+        var log = Path.Combine(root.ProjectsFolder, "C--code-" + session, session, "subagents", run, $"agent-{id}.jsonl");
         Directory.CreateDirectory(Path.GetDirectoryName(log)!);
         File.WriteAllText(log, "{\"isSidechain\":true," + line[1..] + "\n");
+        File.SetCreationTimeUtc(log, (since ?? at).UtcDateTime);
         File.SetLastWriteTimeUtc(log, at.UtcDateTime);
         if (kind is null) return log;
         var meta = Path.ChangeExtension(log, ".meta.json");
-        File.WriteAllText(meta, $"{{\"agentType\":\"{kind}\",\"description\":\"x\"{(finished ? ",\"finished\":true" : "")}}}");
-        File.SetLastWriteTimeUtc(meta, at.UtcDateTime);
+        File.WriteAllText(meta, $"{{\"agentType\":\"{kind}\"{(task is null ? "" : $",\"description\":\"{task}\"")}{(finished ? ",\"finished\":true" : "")}{more}}}");
+        File.SetLastWriteTimeUtc(meta, (finished ? at : since ?? at).UtcDateTime);
         return log;
     }
 
@@ -415,23 +463,24 @@ public sealed class SessionMonitorTests : IDisposable
     public void SubagentsAtWorkAreCountedUntilTheyFinish()
     {
         var root = Root();
-        Declare(root, 100, "web", "idle", T.AddMinutes(-60));
+        Declare(root, 100, "web", "idle", T.AddMinutes(-90));
         // The session ended its turn; its subagents run in the background.
         Log(root, "C--code-web", "web", T.AddMinutes(-5), Answer("web", "end_turn", T.AddMinutes(-5)));
         var busy = Answer("web", "tool_use", T.AddMinutes(-3), "Bash");
         // One long command, nothing written for three minutes: still at work.
-        Helper(root, "web", "a1", T.AddMinutes(-3), busy, "Explore");
+        Helper(root, "web", "a1", T.AddMinutes(-3), busy, "Explore", task: "Find the login page", since: T.AddMinutes(-4));
         // Finished, by Claude Code's word (its last line is a tool's result) or by its own last answer.
         Helper(root, "web", "a2", T.AddMinutes(-2), busy, "web-fetch", finished: true);
         Helper(root, "web", "a3", T.AddMinutes(-2), Answer("web", "end_turn", T.AddMinutes(-2)), "Plan");
-        // Cut off: quiet too long, or from before this process started.
-        Helper(root, "web", "a4", T.AddMinutes(-11), busy, "Plan");
+        // Quiet too long: cut off. Or stopped by hand.
+        Helper(root, "web", "a4", T.AddMinutes(-61), busy, "Plan");
+        Helper(root, "web", "a6", T.AddMinutes(-3), busy, "Plan", more: ",\"stoppedByUser\":true");
         // A compaction is not a subagent.
         Helper(root, "web", "acompact-5", T.AddMinutes(-1), busy, null);
 
         var monitor = Monitor();
         var session = Assert.Single(monitor.Scan([root], T));
-        Assert.Equal([new WatchedSubagent("Explore", SessionState.ToolExec)], session.Subagents);
+        Assert.Equal([new WatchedSubagent("Explore", SessionState.ToolExec) { Task = "Find the login page", Model = "claude-opus-5-5", Since = T.AddMinutes(-4) }], session.Subagents);
         Assert.Equal(SessionState.Subagent, session.State);
         Assert.Equal(T.AddMinutes(-3), session.LastUpdate);
 
@@ -441,13 +490,118 @@ public sealed class SessionMonitorTests : IDisposable
         Assert.Empty(session.Subagents);
         Assert.Equal(SessionState.Idle, session.State);
 
-        // Sent another message after it finished: its log goes on, the file next to it does not.
-        File.SetLastWriteTimeUtc(Path.Combine(root.ProjectsFolder, "C--code-web", "web", "subagents", "agent-a1.jsonl"), T.AddSeconds(30).UtcDateTime);
-        Assert.Equal(["Explore"], Assert.Single(monitor.Scan([root], T.AddSeconds(31))).Subagents.Select(s => s.Kind));
+        // Its log written again with nothing new in it: still done.
+        var log = Path.Combine(root.ProjectsFolder, "C--code-web", "web", "subagents", "agent-a1.jsonl");
+        File.SetLastWriteTimeUtc(log, T.AddSeconds(20).UtcDateTime);
+        Assert.Empty(Assert.Single(monitor.Scan([root], T.AddSeconds(21))).Subagents);
+        // Sent another message after it finished: its log goes on, and an old Claude Code leaves the file next
+        // to it alone. When it first started says nothing about this time.
+        File.AppendAllText(log, Answer("web", "tool_use", T.AddSeconds(30), "Read") + "\n");
+        File.SetLastWriteTimeUtc(log, T.AddSeconds(30).UtcDateTime);
+        Assert.Equal([("Explore", null)], Assert.Single(monitor.Scan([root], T.AddSeconds(31))).Subagents.Select(s => (s.Kind, s.Since)));
+        // A newer one writes that file anew: at work since then.
+        var meta = Path.ChangeExtension(log, ".meta.json");
+        File.WriteAllText(meta, "{\"agentType\":\"Explore\"}");
+        File.SetLastWriteTimeUtc(meta, T.AddSeconds(28).UtcDateTime);
+        Assert.Equal([("Explore", T.AddSeconds(28))], Assert.Single(monitor.Scan([root], T.AddSeconds(31))).Subagents.Select(s => (s.Kind, s.Since)));
 
         // The session was closed and resumed since: its old subagents are gone.
         Declare(root, 100, "web", "idle", T.AddSeconds(40));
         Assert.Empty(Assert.Single(monitor.Scan([root], T.AddSeconds(50))).Subagents);
+    }
+
+    [Fact]
+    public void ASubagentStartedByAnotherComesRightAfterIt()
+    {
+        var root = Root();
+        Declare(root, 100, "web", "busy", T.AddMinutes(-60));
+        Log(root, "C--code-web", "web", T.AddMinutes(-5), Answer("web", "end_turn", T.AddMinutes(-5)));
+        void Starts(string id, int minutes, string? starter = null, bool finished = false) => Helper(root, "web", id, T.AddSeconds(-9), Answer("web", "tool_use", T.AddSeconds(-9), "Bash"), "Explore", finished,
+            task: id, since: T.AddMinutes(-minutes), more: starter is null ? "" : $",\"parentAgentId\":\"{starter}\"");
+        Starts("a1", 10);
+        Starts("b1", 8);
+        Starts("a2", 5, "a1");
+        Starts("a3", 2, "a2");
+        Starts("a4", 4, "a1");
+        // The one that started it is done, or not known.
+        Starts("c1", 3, "gone");
+        var monitor = Monitor();
+        string AtWork() => string.Join(" ", Assert.Single(monitor.Scan([root], T)).Subagents.Select(s => $"{new string('>', s.Level)}{s.Task}"));
+        Assert.Equal("a1 >a2 >>a3 >a4 b1 c1", AtWork());
+        Starts("a1", 10, finished: true);
+        Assert.Equal("b1 a2 >a3 a4 c1", AtWork());
+    }
+
+    [Fact]
+    public void ASubagentThatGoesOnInAnotherFolderStartedWhenItDid()
+    {
+        var root = Root();
+        Declare(root, 100, "web", "busy", T.AddMinutes(-60));
+        Log(root, "C--code-web", "web", T.AddMinutes(-5), Answer("web", "end_turn", T.AddMinutes(-5)));
+        var log = Helper(root, "web", "a1", T.AddSeconds(-9), Answer("web", "tool_use", T.AddSeconds(-9), "EnterWorktree"), "Explore", since: T.AddMinutes(-40));
+        var monitor = Monitor();
+        DateTimeOffset? Since(DateTimeOffset now) => Assert.Single(Assert.Single(monitor.Scan([root], now)).Subagents).Since;
+        void Next(string line, DateTimeOffset at) { File.AppendAllText(log, line + "\n"); File.SetLastWriteTimeUtc(log, at.UtcDateTime); }
+        void Meta(string more, DateTimeOffset at) { var meta = Path.ChangeExtension(log, ".meta.json"); File.WriteAllText(meta, "{\"agentType\":\"Explore\"" + more + "}"); File.SetLastWriteTimeUtc(meta, at.UtcDateTime); }
+        Assert.Equal(T.AddMinutes(-40), Since(T));
+        // Claude Code writes the file next to its log again, with the folder it is in now.
+        Meta(",\"cwd\":\"C:\\\\code\\\\web-2\"", T.AddSeconds(-8));
+        Assert.Equal(T.AddMinutes(-40), Since(T));
+        Meta(",\"cwd\":\"C:\\\\code\\\\web-3\"", T.AddSeconds(-7));
+        Assert.Equal(T.AddMinutes(-40), Since(T));
+        // Done, and given more to do: that is a new start.
+        Meta(",\"finished\":true", T.AddSeconds(5));
+        Assert.Empty(Assert.Single(monitor.Scan([root], T.AddSeconds(6))).Subagents);
+        Meta("", T.AddSeconds(20));
+        Next(Answer("web", "tool_use", T.AddSeconds(21), "Read"), T.AddSeconds(21));
+        Assert.Equal(T.AddSeconds(20), Since(T.AddSeconds(22)));
+    }
+
+    [Fact]
+    public void AWorkflowsAgentsAreSubagentsTooAndTheLongestRunningComesFirst()
+    {
+        var root = Root();
+        Declare(root, 100, "web", "busy", T.AddMinutes(-60));
+        Log(root, "C--code-web", "web", T.AddMinutes(-5), Answer("web", "end_turn", T.AddMinutes(-5)));
+        var busy = Answer("web", "tool_use", T.AddSeconds(-9), "Bash");
+        Helper(root, "web", "a1", T.AddSeconds(-9), busy, "Explore", task: "Find the login page", since: T.AddMinutes(-2));
+        // Claude Code keeps them a folder deeper, one per run.
+        Helper(root, "web", "w1", T.AddSeconds(-9), busy, "workflow-subagent", task: "review:bugs", since: T.AddMinutes(-3), run: @"workflows\wf_1");
+        Helper(root, "web", "a2", T.AddSeconds(-9), busy, "Plan", task: null, since: T.AddMinutes(-1));
+        var monitor = Monitor();
+        IEnumerable<(string, string?)> AtWork() => Assert.Single(monitor.Scan([root], T)).Subagents.Select(s => (s.Kind, s.Task));
+        Assert.Equal([("Workflow", "review:bugs"), ("Explore", "Find the login page"), ("Plan", null)], AtWork());
+
+        // One command may take ten minutes. After that an agent Claude Code runs itself still goes on, as the file
+        // next to it will say when it is done; a workflow's may be all that is left of a run that was stopped.
+        IEnumerable<string> After(int minutes) => Assert.Single(monitor.Scan([root], T.AddMinutes(minutes))).Subagents.Select(s => s.Kind);
+        Assert.Equal(["Workflow", "Explore", "Plan"], After(11));
+        Assert.Equal(["Explore", "Plan"], After(12));
+
+        // Its log ends on a tool that took its answer and nothing next to it says so: the run's journal does.
+        var journal = Path.Combine(root.ProjectsFolder, "C--code-web", "web", "subagents", "workflows", "wf_1", "journal.jsonl");
+        File.WriteAllText(journal, "{\"type\":\"started\",\"agentId\":\"w1\"}\n{\"type\":\"result\",\"agentId\":\"w2\"}\n{\"type\":\"result\",\"agen");
+        Assert.Equal(3, AtWork().Count());
+        File.AppendAllText(journal, "tId\":\"w1\",\"result\":{\"type\":\"started\",\"agentId\":\"w3\"}}\n");
+        Assert.Equal([("Explore", "Find the login page"), ("Plan", null)], AtWork());
+        // One that gave up is done too.
+        Helper(root, "web", "w4", T.AddSeconds(-9), busy, "workflow-subagent", task: "review:style", since: T.AddMinutes(-3), run: @"workflows\wf_1");
+        Assert.Equal(3, AtWork().Count());
+        File.AppendAllText(journal, "{\"type\":\"failed\",\"agentId\":\"w4\"}\n");
+        Assert.Equal(2, AtWork().Count());
+    }
+
+    [Fact]
+    public void ALargeLineAtTheEndOfASubagentsLogHidesNothing()
+    {
+        var root = Root();
+        Declare(root, 100, "web", "busy", T.AddMinutes(-60));
+        Log(root, "C--code-web", "web", T.AddMinutes(-5), Answer("web", "end_turn", T.AddMinutes(-5)));
+        var log = Helper(root, "web", "a1", T.AddSeconds(-9), Answer("web", "tool_use", T.AddSeconds(-9), "Bash"), "Explore");
+        File.AppendAllText(log, "{\"type\":\"api-request-blob\",\"blob\":\"" + new string('x', 3 << 20) + "\"}\n");
+        File.SetLastWriteTimeUtc(log, T.AddSeconds(-8).UtcDateTime);
+        var subagent = Assert.Single(Assert.Single(Monitor().Scan([root], T)).Subagents);
+        Assert.Equal((SessionState.ToolExec, "claude-opus-5-5"), (subagent.State, subagent.Model));
     }
 
     [Fact]

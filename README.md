@@ -36,8 +36,10 @@ settings stay in `%LOCALAPPDATA%\TokenWidget`; delete that folder too to remove 
 - **Agent watchers**: a small bar at the edge of the screen for each running Claude Code session, in
   a terminal or in VS Code, Cursor or Windsurf, colored by what it does: thinking, executing, waiting
   for you, done. A session's subagents show as small marks beside its bar, one each. Point at the
-  bars and they open into cards; click one to jump to its terminal or editor, right-click to open its
-  folder, copy its path or hide it. Frost or Neon, either edge, four sizes.
+  bars and they open into cards; stay on a card with subagents and a list says what each one works
+  on, whether it is thinking or executing, on which model, and for how long. Click a card to jump to
+  its terminal or editor, right-click to open its folder, copy its path or hide it. Frost or Neon,
+  either edge, four sizes.
 - **Widgets board** (Win+W): a Claude usage widget in three sizes.
 - **Colors**: presets from TokenEater or your own, and the warning and critical levels.
 
@@ -71,9 +73,11 @@ counts per answer (time, folder, model, tokens), never the text, and sends nothi
 what the API would charge at list prices, worked out on your PC.
 
 The agent watchers read Claude Code's list of running sessions (`%USERPROFILE%\.claude\sessions`)
-and the ends of their logs for what each one does, never the conversation, and send nothing. While
-T3 Code runs sessions, they also look up in its local database which session it started for which:
-ids and statuses only, read only.
+and the ends of their logs for what each one does, never the conversation, and send nothing. For the
+list of a session's subagents they read the few words that name each one's task, show them, and keep
+them nowhere. While T3 Code runs sessions, they also look up in its local database which session it
+started for which, read only: ids, statuses, and a task's title, model, start and end, never its
+prompt or result.
 
 ## Build it yourself
 

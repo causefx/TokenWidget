@@ -19,7 +19,24 @@ public enum WatcherTitles { BranchFirst, ProjectAndBranch, SessionTitle }
 
 /// A subagent at work for a session. Kind: "Explore", "general-purpose", "T3 Code"; "" when not known.
 /// State: what it is doing; null when nothing says (another provider's agent, one just started).
-public sealed record WatchedSubagent(string Kind, SessionState? State);
+public sealed record WatchedSubagent(string Kind, SessionState? State)
+{
+    /// Its task in the few words it was started with ("Find the login page"): for the screen only, never
+    /// logged or saved. Null: none was given.
+    public string? Task { get; init; }
+    public string? Model { get; init; }
+    /// When it started. Null when that says nothing about now: it was given more to do after it had finished.
+    public DateTimeOffset? Since { get; init; }
+    /// The account it runs on when that is not its session's: T3 Code can start a task on another one.
+    public string? Account { get; init; }
+    /// 0 for the session's own, 1 for a subagent's subagent, and so on.
+    public int Level { get; init; }
+}
+
+/// One row of the list beside a card: a subagent's task (or its kind, when none was given), what it is
+/// doing, what it is ("Explore · Haiku 5.5"), for how long, how deep it is nested, and its account when
+/// that is not its session's.
+public readonly record struct SubagentRow(string Title, WatcherStatus Status, string Doing, string? Detail, string? Time, int Level = 0, string? Account = null);
 
 /// A card's second line. Subagents: how many work next to what the session itself does. Doing: what
 /// they do, when the session only waits for them, and the Kind of a single one. Short: the count in
@@ -32,7 +49,11 @@ public sealed record WatchedSession(string Id, string ProjectPath, SessionState 
 {
     /// The account (ClaudeAccount.Id) whose config folder declares the session.
     public string Account { get; init; } = "";
+    /// Its process. One T3 Code has put to rest has none: then that of a task it waits for, which leads
+    /// to the same window.
     public int Pid { get; init; }
+    /// When its log last said where the turn stands. Null: it never did.
+    public DateTimeOffset? TurnAt { get; init; }
     public string? GitBranch { get; init; }
     /// The name given with /rename (or by the app that started the session).
     public string? UserName { get; init; }
@@ -137,6 +158,29 @@ public static class Watchers
             : only == SessionState.Subagent ? WatcherStatus.Working : Status(only.Value, detailed: true);
     }
 
+    /// A subagent's row in the list beside its session's card.
+    public static SubagentRow Row(WatchedSubagent subagent, bool detailed, DateTimeOffset now)
+    {
+        // At work, whatever it is on: only what runs is listed.
+        var status = subagent.State is { } state ? Status(state, detailed) : WatcherStatus.Working;
+        var kind = subagent.Kind.Length > 0 ? subagent.Kind : null;
+        var about = string.Join(" · ", new[] { subagent.Task is null ? null : kind, subagent.Model is { } model ? ModelPrices.DisplayName(model) : null }.Where(t => t is not null));
+        return new(subagent.Task ?? kind ?? WatcherStatus.Subagent.Label(), status,
+            status == WatcherStatus.Subagent ? "Running subagents" : status.Label(), about.Length > 0 ? about : null,
+            subagent.Since is { } since ? Elapsed(now - since) : null, subagent.Level, subagent.Account);
+    }
+
+    /// "<1 min", "12 min", "2 h 14 min".
+    public static string Elapsed(TimeSpan span) => span.TotalMinutes < 1 ? "<1 min" : ActivityReport.Duration(span);
+
+    /// A name someone (or an agent) gave a task, as one line of the screen: null when there is nothing in it.
+    public static string? OneLine(string? text)
+    {
+        const int most = 160;
+        var line = string.Join(' ', (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return line.Length == 0 ? null : line.Length > most ? line[..most] : line;
+    }
+
     /// A card's two lines: its title, and what follows the state on the second line (null: nothing).
     public static (string Title, string? Detail) Lines(WatchedSession session, WatcherTitles titles)
     {
@@ -166,6 +210,8 @@ public static class Watchers
 /// how full the context is, and the conversation's title. State is null when no line told the turn.
 public sealed record SessionTailInfo(SessionState? State, DateTimeOffset At, string? Cwd, string? GitBranch, string? Model, int? ContextTokens, int MaxContextSeen, string? Title)
 {
+    /// The name someone gave the conversation, with /rename or in the app that started it.
+    public string? Name { get; init; }
     /// The piece began in the middle of the answer whose tool calls are open: a longer one may say more.
     public bool Cut { get; init; }
 }
@@ -189,7 +235,7 @@ public static class SessionTail
         SessionState? state = null;
         DateTimeOffset at = default;
         (SessionState State, DateTimeOffset At)? heldMeta = null;
-        string? cwd = null, branch = null, model = null, title = null;
+        string? cwd = null, branch = null, model = null, title = null, name = null;
         int? context = null;
         var maxContext = 0;
         OpenCalls? calls = null;
@@ -209,7 +255,7 @@ public static class SessionTail
                 if (root.ValueKind != JsonValueKind.Object) continue;
                 var type = Text(root, "type");
                 if (type == "ai-title") { title ??= NotEmpty(Text(root, "aiTitle")); continue; }
-                if (type == "custom-title") { title ??= NotEmpty(Text(root, "customTitle")); continue; }
+                if (type == "custom-title") { name ??= NotEmpty(Text(root, "customTitle")); title ??= name; continue; }
                 if (type is not ("assistant" or "user" or "system" or "progress")) continue;
                 if (!subagent && Flag(root, "isSidechain")) continue;
 
@@ -221,7 +267,7 @@ public static class SessionTail
                 var hasMessage = root.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.Object;
                 if (type == "assistant" && hasMessage)
                 {
-                    if (model is null && Text(message, "model") is { Length: > 0 } name && name != "<synthetic>") model = name;
+                    if (model is null && Text(message, "model") is { Length: > 0 } answers && answers != "<synthetic>") model = answers;
                     if (message.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
                     {
                         var size = Number(usage, "input_tokens") + Number(usage, "cache_creation_input_tokens") + Number(usage, "cache_read_input_tokens");
@@ -260,7 +306,7 @@ public static class SessionTail
         if (state is null && heldMeta is { } only) (state, at) = only;
         if (calls?.Open is { } waits) state = waits;
         if (state is null && cwd is null && title is null && context is null) return null;
-        return new SessionTailInfo(state, at, cwd, branch, model, context, maxContext, title) { Cut = calls is { Following: true } };
+        return new SessionTailInfo(state, at, cwd, branch, model, context, maxContext, title) { Name = name, Cut = calls is { Following: true } };
     }
 
     /// The tool calls of the last answer that have no result yet, found by walking back from the end
@@ -343,7 +389,8 @@ public static class SessionTail
                     foreach (var block in content.EnumerateArray())
                     {
                         if (block.ValueKind != JsonValueKind.Object) continue;
-                        if (Text(block, "type") == "tool_result") return SessionState.Thinking;
+                        // A subagent asked for its answer in a set form gives it as a tool call: the last thing it does.
+                        if (Text(block, "type") == "tool_result") return Flag(root, "toolEndsTurn") ? SessionState.Idle : SessionState.Thinking;
                         if (Text(block, "type") == "text") { first = Text(block, "text"); break; }
                     }
                 }
@@ -494,8 +541,10 @@ public sealed record SessionRoot(string ProjectsFolder, string SessionsFolder, s
 
 /// Finds the Claude Code sessions running on this PC and what each is doing. A port of TokenEater's
 /// SessionMonitorService: the registry says which process is on which session, so nothing is guessed
-/// from working folders. Reads only the registry entries, the ends of those sessions' logs when they
-/// changed, and the approval hook's files. Not thread safe: one caller at a time.
+/// from working folders. Reads only the registry entries, the ends of those sessions' logs and of their
+/// subagents' when they changed, next to a subagent's log its kind, its task and whether it is done (a
+/// workflow's agents: the run's journal), the approval hook's files, and what T3CodeThreads says. Not
+/// thread safe: one caller at a time.
 ///
 /// processStarted: when the process with a pid started, or null when no such process runs.
 /// t3: the threads T3 Code started for other threads (null: not looked at).
@@ -503,22 +552,28 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
 {
     /// A compaction's log written this lately means it is under way.
     public static readonly TimeSpan HelperFresh = TimeSpan.FromSeconds(15);
-    /// A subagent that never said it finished counts as at work until its log has been quiet this
-    /// long: it was cut off (its session closed, the PC restarted), or runs one very long tool.
-    public static readonly TimeSpan SubagentQuiet = TimeSpan.FromMinutes(10);
+    /// A subagent not known to be done counts as at work until its log has been quiet this long: a build
+    /// it runs, or a subagent of its own, may take that.
+    public static readonly TimeSpan SubagentSilent = TimeSpan.FromHours(1);
+    /// The same for a workflow's agent, whose log is all there is once its run was stopped: a little more
+    /// than the ten minutes Claude Code lets one command take.
+    public static readonly TimeSpan AgentSilent = TimeSpan.FromMinutes(12);
 
     private sealed class Tail
     {
+        public DateTimeOffset Began;
         public long Length, Modified;
         public SessionTailInfo? Info;
-        public string? Title;
+        public string? Title, Name;
         public bool Large;
     }
 
     private readonly Dictionary<string, Tail> _tails = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (long Length, long Modified, SessionTailInfo? Info)> _helpers = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, (long Modified, string Kind, bool Finished)> _kinds = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (long Modified, HelperInfo Info)> _infos = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Journal> _journals = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (string? Path, DateTimeOffset Looked)> _transcripts = new(StringComparer.OrdinalIgnoreCase);
+    private DateTimeOffset _t3Ran;   // when a session T3 Code started was last seen running
 
     public IReadOnlyList<WatchedSession> Scan(IReadOnlyList<SessionRoot> roots, DateTimeOffset now)
     {
@@ -526,6 +581,7 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
         var asks = SessionWatch.ReadAsks(askFolder, now);
         var pids = new HashSet<int>();
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var liveLogs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var liveTails = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var liveHelpers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -537,7 +593,7 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
                 if (pids.Contains(entry.Pid) || !Alive(entry) || !ids.Add(entry.SessionId)) continue;
                 pids.Add(entry.Pid);
 
-                var path = Transcript(root, entry, now);
+                var path = Transcript(root, entry.SessionId, now, liveLogs);
                 Tail? tail = null;
                 DateTimeOffset? written = null;
                 if (path is not null && Read(path) is { } read)
@@ -549,35 +605,67 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
                 var asked = asks.TryGetValue(entry.SessionId, out var at) ? at : (DateTimeOffset?)null;
                 var helpers = path is null ? Helping.None : Helpers(path, entry, asked, now, liveHelpers);
                 var state = Resolve(info, entry.Status, entry.StatusAt, asked, helpers.Answered, helpers.Compacting, helpers.Subagents.Count > 0, now);
-                var folder = entry.Cwd ?? info?.Cwd ?? "";
                 var started = entry.StartedAt ?? entry.ProcessStart ?? written ?? now;
+                // T3 Code ends and starts a thread's process as it needs one. The thread's own age keeps its
+                // place, and the log its name: only its first process's entry says that someone gave it one.
+                var t3Code = entry.Entrypoint == T3CodeThreads.Entrypoint;
+                if (t3Code && tail is not null) started = tail.Began;
                 // Subagents write to their own logs: a session waiting for them is not a silent one.
                 var last = written ?? entry.StatusAt ?? started;
                 if (helpers.LastWrite is { } inner && inner > last) last = inner;
-                sessions.Add(new WatchedSession(entry.SessionId, folder, state, last, started)
+                var session = FromLog(root, entry.SessionId, path, tail, last, started);
+                sessions.Add(session with
                 {
-                    Account = root.Account,
+                    ProjectPath = entry.Cwd ?? session.ProjectPath,
+                    State = state,
                     Pid = entry.Pid,
-                    GitBranch = info?.GitBranch,
-                    UserName = entry.UserName,
-                    Title = entry.AutoTitle ?? tail?.Title,
-                    Model = info?.Model,
-                    TranscriptPath = path,
+                    UserName = entry.UserName ?? (t3Code ? entry.AutoTitle ?? session.UserName : null),
+                    Title = entry.AutoTitle ?? session.Title,
                     Entrypoint = entry.Entrypoint,
                     Source = Watchers.SourceOf(entry.Entrypoint),
-                    ContextTokens = info?.ContextTokens,
-                    ContextMax = info?.ContextTokens is null ? null : tail!.Large || (info.Model?.Contains("[1m]", StringComparison.OrdinalIgnoreCase) ?? false) ? 1_000_000 : 200_000,
                     Subagents = helpers.Subagents,
                 });
             }
         }
 
+        // T3 Code is asked while it runs a session here, and a little longer: between the end of a task's
+        // process and the start of the one that waited for it there may be none.
+        if (sessions.Any(s => s.Entrypoint == T3CodeThreads.Entrypoint)) _t3Ran = now;
+        var children = t3 is not null && now - _t3Ran < T3CodeThreads.Handover ? t3.Children() : [];
+        foreach (var (id, works) in T3CodeThreads.Resting(sessions, children, now))
+            foreach (var root in roots)
+                if (Transcript(root, id, now, liveLogs) is { } path && Read(path) is var (tail, written))
+                {
+                    liveTails.Add(path);
+                    sessions.Add(FromLog(root, id, path, tail, written, tail.Began) with { Pid = works?.Pid ?? 0, Entrypoint = T3CodeThreads.Entrypoint });
+                    break;
+                }
+
         foreach (var gone in _tails.Keys.Where(k => !liveTails.Contains(k)).ToList()) _tails.Remove(gone);
         foreach (var gone in _helpers.Keys.Where(k => !liveHelpers.Contains(k)).ToList()) _helpers.Remove(gone);
-        foreach (var gone in _kinds.Keys.Where(k => !liveHelpers.Contains(k)).ToList()) _kinds.Remove(gone);
-        foreach (var gone in _transcripts.Keys.Where(k => !ids.Contains(k)).ToList()) _transcripts.Remove(gone);
+        foreach (var gone in _infos.Keys.Where(k => !liveHelpers.Contains(k)).ToList()) _infos.Remove(gone);
+        foreach (var gone in _journals.Keys.Where(k => !liveHelpers.Contains(k)).ToList()) _journals.Remove(gone);
+        foreach (var gone in _transcripts.Keys.Where(k => !liveLogs.Contains(k)).ToList()) _transcripts.Remove(gone);
         sessions.Sort((a, b) => a.StartedAt != b.StartedAt ? a.StartedAt.CompareTo(b.StartedAt) : string.CompareOrdinal(a.Id, b.Id));
-        return t3 is not null && sessions.Any(s => s.Entrypoint == T3CodeThreads.Entrypoint) ? T3CodeThreads.Fold(sessions, t3.Children()) : sessions;
+        return children.Count > 0 ? T3CodeThreads.Fold(sessions, children, now) : sessions;
+    }
+
+    /// What a session's log says about it, which is all there is of one without a process: idle.
+    private static WatchedSession FromLog(SessionRoot root, string id, string? path, Tail? tail, DateTimeOffset last, DateTimeOffset started)
+    {
+        var info = tail?.Info;
+        return new(id, info?.Cwd ?? "", SessionState.Idle, last, started)
+        {
+            Account = root.Account,
+            TurnAt = info?.State is null ? null : info.At,
+            GitBranch = info?.GitBranch,
+            UserName = tail?.Name,
+            Title = tail?.Title,
+            Model = info?.Model,
+            TranscriptPath = path,
+            ContextTokens = info?.ContextTokens,
+            ContextMax = info?.ContextTokens is null ? null : tail!.Large || (info.Model?.Contains("[1m]", StringComparison.OrdinalIgnoreCase) ?? false) ? 1_000_000 : 200_000,
+        };
     }
 
     /// One session's state from everything known about it. The end of its log gives the detail
@@ -623,9 +711,11 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
     /// The session's log: "<projects>\<folder name>\<session id>.jsonl". A resumed session keeps its
     /// log under the folder it began in, so every project folder is looked at, the newest file winning.
     /// A session with no log yet (nothing asked) is looked for again every few seconds.
-    private string? Transcript(SessionRoot root, SessionEntry entry, DateTimeOffset now)
+    private string? Transcript(SessionRoot root, string id, DateTimeOffset now, HashSet<string> live)
     {
-        if (_transcripts.TryGetValue(entry.SessionId, out var known))
+        var key = root.ProjectsFolder + "|" + id;
+        live.Add(key);
+        if (_transcripts.TryGetValue(key, out var known))
         {
             if (known.Path is not null && File.Exists(known.Path)) return known.Path;
             if (known.Path is null && now - known.Looked < TimeSpan.FromSeconds(6)) return null;
@@ -635,7 +725,7 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
         {
             if (Directory.Exists(root.ProjectsFolder))
             {
-                var name = entry.SessionId + ".jsonl";
+                var name = id + ".jsonl";
                 var newest = DateTime.MinValue;
                 foreach (var folder in Directory.EnumerateDirectories(root.ProjectsFolder))
                 {
@@ -648,12 +738,11 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
-        _transcripts[entry.SessionId] = (found, now);
+        _transcripts[key] = (found, now);
         return found;
     }
 
-    /// The end of a log, read again only when the file changed. Most lines at the end are
-    /// bookkeeping, and a tool result can be large: it looks further back while no line tells the turn.
+    /// The end of a log, read again only when the file changed.
     private (Tail Tail, DateTimeOffset Written)? Read(string path)
     {
         FileInfo file;
@@ -667,23 +756,14 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
         catch (IOException) { return null; }
         var written = new DateTimeOffset(modified, TimeSpan.Zero);
         if (_tails.TryGetValue(path, out var tail) && tail.Length == length && tail.Modified == modified) return (tail, written);
-        tail ??= _tails[path] = new Tail();
+        tail ??= _tails[path] = new Tail { Began = new(file.CreationTimeUtc, TimeSpan.Zero) };
         try
         {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            SessionTailInfo? info = null;
-            for (var size = 256L << 10; ; size *= 8)
-            {
-                var take = (int)Math.Min(size, stream.Length);
-                var buffer = new byte[take];
-                stream.Seek(stream.Length - take, SeekOrigin.Begin);
-                stream.ReadExactly(buffer);
-                info = SessionTail.Read(buffer);
-                if (info is { State: not null, Cut: false } || take == stream.Length || size >= 16L << 20) break;
-            }
+            var info = End(path, subagent: false);
             tail.Info = info;
             // The title is repeated through the log but not in every piece: one found stays.
             if (info?.Title is { } title) tail.Title = title;
+            if (info?.Name is { } name) tail.Name = name;
             // A prompt over 200 thousand tokens means the model's large window, for good.
             if (info is { MaxContextSeen: > 200_000 }) tail.Large = true;
         }
@@ -693,6 +773,22 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
         return (tail, written);
     }
 
+    /// What the last lines of a log say. Most of them are bookkeeping, and one can be large (what a tool
+    /// gave back, a request Claude Code keeps): it looks further back while none tells the turn.
+    private static SessionTailInfo? End(string path, bool subagent)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        for (var size = 256L << 10; ; size *= 8)
+        {
+            var take = (int)Math.Min(size, stream.Length);
+            var buffer = new byte[take];
+            stream.Seek(stream.Length - take, SeekOrigin.Begin);
+            stream.ReadExactly(buffer);
+            var info = SessionTail.Read(buffer, subagent);
+            if (info is { State: not null, Cut: false } || take == stream.Length || size >= 16L << 20) return info;
+        }
+    }
+
     /// What a session's helpers are up to: compacting, its subagents at work, when a
     /// permission prompt was answered in one, and when one at work last wrote to its log.
     private sealed record Helping(bool Compacting, IReadOnlyList<WatchedSubagent> Subagents, DateTimeOffset? Answered, DateTimeOffset? LastWrite)
@@ -700,20 +796,43 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
         public static readonly Helping None = new(false, [], null, null);
     }
 
+    /// The kind of an agent a workflow runs.
+    private const string Workflow = "Workflow";
+
+    /// What Claude Code keeps next to a subagent's log: its kind, its task, which subagent started it (null:
+    /// the session itself), whether it is done, and since when it is that or at work.
+    private readonly record struct HelperInfo(string Kind, string? Task, string? Starter, bool Finished, DateTimeOffset Since);
+
+    /// Which agents of a workflow's run have reported, by id, from the journal next to their logs.
+    private sealed class Journal
+    {
+        public long Read;   // to the end of its last whole line
+        public readonly HashSet<string> Done = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// Every subagent's log of a session: its own in "<session id>\subagents", and a workflow's agents in
+    /// "workflows\<run>" under it.
+    internal static IEnumerable<FileInfo> HelperLogs(string folder) =>
+        new DirectoryInfo(folder).EnumerateFiles("agent-*.jsonl", SearchOption.AllDirectories);
+
+    /// The id Claude Code knows a subagent by, from its log's name.
+    private static string IdOf(FileInfo log) => Path.GetFileNameWithoutExtension(log.Name)["agent-".Length..];
+
     /// The session's helper logs in "<session id>\subagents". Next to each subagent's log Claude Code
-    /// keeps "agent-<id>.meta.json" with its kind, and "finished": true once it is done, so the ones
-    /// without it are at work, unless the log itself ends the turn or went quiet. A turn line newer
-    /// than a permission prompt means the prompt was answered there. Only logs written lately are looked at.
+    /// keeps "agent-<id>.meta.json" with its kind and task, and "finished": true once it is done (a workflow's
+    /// agents: a line in the run's journal), so the ones without it are at work, unless the log itself ends the
+    /// turn or went quiet. A turn line newer than a permission prompt means the prompt was answered there.
+    /// Only logs written lately are looked at.
     private Helping Helpers(string transcript, SessionEntry entry, DateTimeOffset? asked, DateTimeOffset now, HashSet<string> live)
     {
         var folder = Path.Combine(Path.GetDirectoryName(transcript)!, entry.SessionId, "subagents");
         var compacting = false;
-        var working = new List<(DateTime Since, WatchedSubagent Subagent)>();
+        var working = new List<(string Id, string? Starter, WatchedSubagent Subagent)>();
         DateTimeOffset? answered = null, last = null;
         try
         {
             if (!Directory.Exists(folder)) return Helping.None;
-            foreach (var file in new DirectoryInfo(folder).EnumerateFiles("agent-*.jsonl"))
+            foreach (var file in HelperLogs(folder))
             {
                 var written = new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero);
                 var quiet = now - written;
@@ -721,13 +840,17 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
                 if (compaction && quiet < HelperFresh) compacting = true;
 
                 // One from before this process started went with the process that ran it.
-                if (!compaction && quiet < SubagentQuiet && (entry.ProcessStart is not { } start || written >= start))
+                if (!compaction && quiet < SubagentSilent && (entry.ProcessStart is not { } start || written >= start))
                 {
                     live.Add(file.FullName);
-                    var (kind, finished) = KindOf(file);
-                    if (!finished && HelperTail(file)?.State is var state and not SessionState.Idle)
+                    var info = InfoOf(file);
+                    var silent = info.Kind == Workflow ? AgentSilent : SubagentSilent;
+                    // Done, unless its log goes on after that: given more to do, by a Claude Code that left the file
+                    // next to it as it was. Only a newer line says so: a log can be written again for less.
+                    if (quiet < silent && (!info.Finished || written > info.Since) && !Reported(file, live)
+                        && HelperTail(file) is var tail && tail?.State != SessionState.Idle && (!info.Finished || tail?.At > info.Since))
                     {
-                        working.Add((file.CreationTimeUtc, new WatchedSubagent(kind, state)));
+                        working.Add((IdOf(file), info.Starter, new(info.Kind, tail?.State) { Task = info.Task, Model = tail?.Model, Since = info.Finished ? null : info.Since }));
                         if (last is null || written > last) last = written;
                     }
                 }
@@ -738,48 +861,105 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
-        return new Helping(compacting, [.. working.OrderBy(w => w.Since).Select(w => w.Subagent)], answered, last);
+        return new Helping(compacting, Nested(working), answered, last);
     }
 
-    /// A subagent's kind, and whether Claude Code marked it finished, from the file next to its log.
-    /// One given another message after it finished writes to its log again: it is at work once more.
-    private (string Kind, bool Finished) KindOf(FileInfo log)
+    /// The longest running first, each followed by the ones it started itself, one Level deeper. Claude Code
+    /// keeps the logs of them all in one folder. One whose starter is done counts as the session's own.
+    private static List<WatchedSubagent> Nested(List<(string Id, string? Starter, WatchedSubagent Subagent)> working)
     {
-        const string unknown = "";
+        var ids = working.Select(w => w.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var started = working.OrderBy(w => w.Subagent.Since).ToLookup(w => w.Starter is { } starter && ids.Contains(starter) ? starter : "", StringComparer.OrdinalIgnoreCase);
+        var all = new List<WatchedSubagent>();
+        Add("", 0);
+        return all;
+
+        void Add(string starter, int level)
+        {
+            foreach (var (id, _, subagent) in started[starter])
+            {
+                all.Add(subagent with { Level = level });
+                Add(id, level + 1);
+            }
+        }
+    }
+
+    /// From the file next to a subagent's log, which Claude Code writes when it starts, again when it is
+    /// done or was stopped, and anew without "finished" when it is given more to do after that.
+    private HelperInfo InfoOf(FileInfo log)
+    {
+        var unknown = new HelperInfo("", null, null, false, new DateTimeOffset(log.CreationTimeUtc, TimeSpan.Zero));
         try
         {
             var meta = new FileInfo(Path.ChangeExtension(log.FullName, ".meta.json"));
-            if (!meta.Exists) return (unknown, false);
+            if (!meta.Exists) return unknown;
             var modified = meta.LastWriteTimeUtc.Ticks;
-            if (!_kinds.TryGetValue(log.FullName, out var known) || known.Modified != modified)
-            {
-                using var stream = new FileStream(meta.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                using var doc = JsonDocument.Parse(stream);
-                var root = doc.RootElement;
-                if (root.ValueKind != JsonValueKind.Object) return (unknown, false);
-                var kind = root.TryGetProperty("agentType", out var type) && type.ValueKind == JsonValueKind.String && type.GetString() is { Length: > 0 } name ? name : unknown;
-                known = _kinds[log.FullName] = (modified, kind, root.TryGetProperty("finished", out var done) && done.ValueKind == JsonValueKind.True);
-            }
-            return (known.Kind, known.Finished && log.LastWriteTimeUtc - meta.LastWriteTimeUtc < TimeSpan.FromSeconds(2));
+            if (_infos.TryGetValue(log.FullName, out var known) && known.Modified == modified) return known.Info;
+            using var stream = new FileStream(meta.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var doc = JsonDocument.Parse(stream);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return unknown;
+            string? Text(string name) => root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? Watchers.OneLine(v.GetString()) : null;
+            bool Flag(string name) => root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
+            var kind = Text("agentType");
+            var finished = Flag("finished") || Flag("stoppedByUser");
+            var since = new DateTimeOffset(modified, TimeSpan.Zero);
+            // Written again while it works (it goes on in another folder): it started when it did.
+            if (known.Modified != 0 && !known.Info.Finished && !finished) since = known.Info.Since;
+            var info = new HelperInfo(kind == "workflow-subagent" ? Workflow : kind ?? "", Text("description"), Text("parentAgentId"), finished, since);
+            _infos[log.FullName] = (modified, info);
+            return info;
         }
-        catch (IOException) { return (unknown, false); }
-        catch (JsonException) { return (unknown, false); }   // being written
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return unknown; }   // being written or deleted
+    }
+
+    /// Whether a workflow's agent is done: the file next to its log never says so, but the run's journal
+    /// gets a "result" or a "failed" line. Of each new line only the type and the agent's id are looked at.
+    private bool Reported(FileInfo log, HashSet<string> live)
+    {
+        var file = new FileInfo(Path.Combine(log.DirectoryName!, "journal.jsonl"));
+        if (!file.Exists) return false;   // not a workflow's
+        live.Add(file.FullName);
+        if (!_journals.TryGetValue(file.FullName, out var journal) || file.Length < journal.Read) journal = _journals[file.FullName] = new Journal();
+        try
+        {
+            if (file.Length > journal.Read)
+            {
+                using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                stream.Seek(journal.Read, SeekOrigin.Begin);
+                var more = new byte[stream.Length - journal.Read];
+                stream.ReadExactly(more);
+                var start = 0;
+                while (Array.IndexOf(more, (byte)'\n', start) is >= 0 and var end)
+                {
+                    if (AgentDone(more.AsMemory(start, end - start)) is { } id) journal.Done.Add(id);
+                    start = end + 1;
+                }
+                journal.Read += start;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return journal.Done.Contains(IdOf(log));
+
+        static string? AgentDone(ReadOnlyMemory<byte> line)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(line);
+                var root = doc.RootElement;
+                string? Text(string name) => root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+                return root.ValueKind == JsonValueKind.Object && Text("type") is "result" or "failed" ? Text("agentId") : null;
+            }
+            catch (JsonException) { return null; }
+        }
     }
 
     private SessionTailInfo? HelperTail(FileInfo file)
     {
         var (length, modified) = (file.Length, file.LastWriteTimeUtc.Ticks);
         if (_helpers.TryGetValue(file.FullName, out var was) && was.Length == length && was.Modified == modified) return was.Info;
-        SessionTailInfo? info = null;
-        try
-        {
-            using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            var take = (int)Math.Min(1L << 20, stream.Length);
-            var buffer = new byte[take];
-            stream.Seek(stream.Length - take, SeekOrigin.Begin);
-            stream.ReadExactly(buffer);
-            info = SessionTail.Read(buffer, subagent: true);
-        }
+        SessionTailInfo? info;
+        try { info = End(file.FullName, subagent: true); }
         catch (IOException) { return was.Info; }
         catch (UnauthorizedAccessException) { return null; }
         _helpers[file.FullName] = (length, modified, info);
