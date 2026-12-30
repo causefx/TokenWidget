@@ -212,7 +212,7 @@ public partial class App : Application
             _watchers = new WatcherOverlay
             {
                 // Off the overlay's thread: finding the session's window lists every process.
-                Jump = session => Task.Run(() => SessionJump.Go(session)),
+                Jump = (session, subagent) => Task.Run(() => SessionJump.Go(session, subagent)),
                 Moved = offset => MainWindow.DispatcherQueue.TryEnqueue(() =>
                 {
                     Prefs.Current.WatcherOffset = offset;

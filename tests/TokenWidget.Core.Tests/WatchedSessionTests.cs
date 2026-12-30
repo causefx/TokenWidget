@@ -480,7 +480,7 @@ public sealed class SessionMonitorTests : IDisposable
 
         var monitor = Monitor();
         var session = Assert.Single(monitor.Scan([root], T));
-        Assert.Equal([new WatchedSubagent("Explore", SessionState.ToolExec) { Task = "Find the login page", Model = "claude-opus-5-5", Since = T.AddMinutes(-4) }], session.Subagents);
+        Assert.Equal([new WatchedSubagent("Explore", SessionState.ToolExec) { Id = "a1", Task = "Find the login page", Model = "claude-opus-5-5", Since = T.AddMinutes(-4) }], session.Subagents);
         Assert.Equal(SessionState.Subagent, session.State);
         Assert.Equal(T.AddMinutes(-3), session.LastUpdate);
 

@@ -38,7 +38,8 @@ settings stay in `%LOCALAPPDATA%\TokenWidget`; delete that folder too to remove 
   for you, done. A session's subagents show as small marks beside its bar, one each. Point at the
   bars and they open into cards; stay on a card with subagents and a list says what each one works
   on, whether it is thinking or executing, on which model, and for how long. Click a card to jump to
-  its terminal or editor, right-click to open its folder, copy its path or hide it. Frost or Neon,
+  its terminal or editor, or to its thread in T3 Code, where a click on a subagent in the list opens
+  that one's own thread. Right-click to open its folder, copy its path or hide it. Frost or Neon,
   either edge, four sizes.
 - **Widgets board** (Win+W): a Claude usage widget in three sizes.
 - **Colors**: presets from TokenEater or your own, and the warning and critical levels.

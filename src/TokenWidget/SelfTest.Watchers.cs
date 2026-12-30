@@ -66,11 +66,15 @@ public static partial class SelfTest
                 """;
             command.ExecuteNonQuery();
         }
+        File.WriteAllText(AppPaths.T3Environment!, "env\n");
         var delegated = App.Agents.Check();
+        string? LinkOf(string id, bool row) => delegated.FirstOrDefault(s => s.Id == id) is { } session ? AgentWatch.ThreadLink(session, row ? session.Subagents[0] : null) : "gone";
+        var (rowLink, cardLink, noLink) = (LinkOf("today-infra", true), LinkOf("today-infra", false), LinkOf("today-web", false));
         // T3 Code stops the process of a thread that has waited for a while.
         File.Delete(t3Entries[0]);
         var rests = App.Agents.Check();
         File.Delete(AppPaths.T3Code);
+        File.Delete(AppPaths.T3Environment!);
         for (var i = 0; i < t3Entries.Length; i++) File.WriteAllText(t3Entries[i], t3Saved[i]);
         var apart = App.Agents.Check();
         bool OnItsBar(IReadOnlyList<WatchedSession> sessions, int pid) => sessions.Count == 2 && sessions.Any(s => s is { Id: "today-web", Subagents.Count: 0 })
@@ -78,6 +82,9 @@ public static partial class SelfTest
         Check("a session T3 Code started for another is a mark on that one's bar, also once that one's process is stopped",
             AppPaths.T3Code.StartsWith(temp, StringComparison.OrdinalIgnoreCase) && apart.Count == 3 && OnItsBar(delegated, 4103) && OnItsBar(rests, 4102),
             string.Join(", ", delegated.Concat(rests).Select(s => $"{s.Id} {s.Pid} {s.State} {string.Join("+", s.Subagents)}")));
+        bool CanJump(string entrypoint) => AgentWatch.MenuFor(apart[0] with { Entrypoint = entrypoint, Pid = 0 }, () => { }, () => { })[0].Enabled;
+        Check("a subagent T3 Code runs leads to its own thread there, its card to the session's, also without a process",
+            (rowLink, cardLink, noLink) == ("t3code://threads/env/c", "t3code://threads/env/p", null) && CanJump(T3CodeThreads.Entrypoint) && !CanJump("cli"), $"{rowLink}, {cardLink}, {noLink ?? "-"}");
 
         // Hidden from its menu, a session stays off the strip until it ends; its folder's next one shows.
         var entry = Path.Combine(AgentWatch.SeedSessionsFolder, "4102.json");
@@ -157,6 +164,8 @@ public static partial class SelfTest
         Check("a bar or its marks pointed at opens that session's card there, inside the window, also while the strip still closes", astray is null, astray ?? "");
         var drifting = Drifting(true, false, plain, 1) ?? Drifting(true, true, plain with { Dock = false }, 1) ?? Drifting(false, false, plain with { LeftSide = true, Scale = 1.6f }, 1.5f);
         Check("the card being read stays under the pointer while other sessions begin and end, and the bars find back to their places", drifting is null, drifting ?? "");
+        var astrayRow = new[] { (plain, 1f), (plain with { Style = WatcherStyle.Neon, LeftSide = true, Scale = 1.6f }, 1.5f), (plain with { Scale = 0.8f }, 1.25f) }.Select(t => Rows(t.Item1, t.Item2)).FirstOrDefault(at => at is not null);
+        Check("every row of the list takes the pointer as far as the next one, the rest of the list for none of them, and the lit one shows", astrayRow is null, astrayRow ?? "");
         await WatcherListChecksAsync();
         Check("every state has its own color in both styles, and simple mode has three",
             Enum.GetValues<WatcherStyle>().All(style => Watchers.Legend(true).Select(st => WatcherArt.Color(st, style)).Distinct().Count() == 6)
@@ -336,6 +345,37 @@ public static partial class SelfTest
         return null;
     }
 
+    /// Points at the rows of a list with more subagents than fit, and says which one that takes for another.
+    /// Then what lighting the second one changes beside the text of each.
+    private static string? Rows(WatcherLook look, float dpi)
+    {
+        var card = WatcherArt.Samples()[0];
+        card = card with { Session = card.Session with { Subagents = [.. Enumerable.Repeat(card.Session.Subagents[0], 9)] } };
+        var s = look.Scale * dpi;
+        var list = WatcherArt.List(card, look, dpi, 200 * s, DateTimeOffset.Now);
+        var (margin, pitch) = (WatcherArt.ListMargin * dpi, (WatcherArt.RowTitle + WatcherArt.RowState + WatcherArt.RowGap) * s);
+        float Y(float row) => margin + (WatcherArt.ListPadV + (WatcherArt.RowTitle + WatcherArt.RowState) / 2) * s + row * pitch;
+        int? At(float x, float y) => WatcherArt.RowAt(list, look, dpi, x, y);
+        for (var row = 0; row < list.Rows.Count; row++)
+            foreach (var y in new[] { row - 0.48f, row, row + 0.48f })
+                foreach (var x in new[] { margin + 1, list.Width / 2f, list.Width - margin - 2 })
+                    if (At(x, Y(y)) != row) return $"{x},{Y(y)} is on row {At(x, Y(y))}, not {row}";
+        var middle = list.Width / 2f;
+        if (list.Rows.Count < 3 || list.More == 0 || At(middle, Y(list.Rows.Count)) is not null || At(margin - 1, Y(0)) is not null || At(middle, margin + 1) is not null || At(middle, list.Height - margin + 1) is not null)
+            return $"a row beside the {list.Rows.Count} of {list.Width}x{list.Height}, {list.More} more";
+
+        using var dark = new PixelCanvas(list.Width, list.Height);
+        using var lit = new PixelCanvas(list.Width, list.Height);
+        WatcherArt.DrawList(dark, card, list, look, dpi);
+        WatcherArt.DrawList(lit, card, list, look, dpi, 1);
+        dark.Flush();
+        lit.Flush();
+        uint Blue(PixelCanvas canvas, int row) { unsafe { return canvas.Pixels[(int)Y(row) * canvas.Width + (int)(margin + 7 * s)] & 0xFF; } }
+        for (var row = 0; row < list.Rows.Count; row++)
+            if (row == 1 ? Blue(lit, row) < Blue(dark, row) + 12 : Blue(lit, row) != Blue(dark, row)) return $"row {row} at {s}: {Blue(dark, row)} -> {Blue(lit, row)}";
+        return null;
+    }
+
     /// The strip under a pointer, frame by frame as the overlay plays it, without a window or a clock.
     private sealed class PlayedStrip
     {
@@ -406,7 +446,8 @@ public static partial class SelfTest
     private static async Task WatcherListChecksAsync()
     {
         const uint move = 0x200, down = 0x201, up = 0x202, rightUp = 0x205, leave = 0x2A3;
-        var cards = WatcherArt.Samples();   // the first one has two subagents, the third none
+        // The first one has two subagents, the third none.
+        IReadOnlyList<WatcherCard> cards = [.. WatcherArt.Samples().Select(c => c with { Session = c.Session with { Subagents = [.. c.Session.Subagents.Select((a, i) => a with { Id = $"a{i}" })] } })];
         var id = cards[0].Session.Id;
         var look = WatcherLook.Default with { LeftSide = true };
         long pointer = Pack(-5000, -5000);
@@ -415,11 +456,15 @@ public static partial class SelfTest
         using var overlay = new WatcherOverlay
         {
             Cursor = () => { var at = Interlocked.Read(ref pointer); return new Win32.POINT { X = (int)(at >> 32), Y = (int)at }; },
-            Jump = session => { Volatile.Write(ref jumpedTo, session.Pid); jumps.Enqueue(session.Id); },
+            Jump = (session, subagent) =>
+            {
+                Volatile.Write(ref jumpedTo, session.Pid);
+                jumps.Enqueue(subagent is null ? session.Id : $"{session.Id}/{subagent.Thread?.Id ?? subagent.Id}");
+            },
             Menu = (session, _, _) => Volatile.Write(ref menuOf, session.Id),
         };
         overlay.Show(new WatcherOverlay.Content(cards, look, 0));
-        var (strip, list, _) = overlay.Probe;
+        var (strip, list, _, _) = overlay.Probe;
         await Until(() => Win32.IsWindowVisible(strip), 2000);
         await Task.Delay(100);
         Win32.GetWindowRect(strip, out var box);
@@ -460,10 +505,10 @@ public static partial class SelfTest
         Win32.PostMessageW(strip, leave, 0, 0);
         Click(list, new Win32.POINT { X = read.X, Y = panel.Top + 3 });
         await Task.Delay(450);
-        var (stays, missed) = (overlay.Probe.Listed, jumps.Count);
+        var (stays, missed, unlit) = (overlay.Probe.Listed, jumps.Count, overlay.Probe.Lit is null);
         Click(list, read);
         var gone = await Until(() => overlay.Probe.Listed is null && !Win32.IsWindowVisible(list), 1000);
-        Check("the list stays under the pointer, and a click on it jumps to its session", stays == id && missed == 0 && gone && jumps.SequenceEqual([id]), $"{stays ?? "-"}, beside it {missed}, gone {gone}, jumps {string.Join(",", jumps)}");
+        Check("the list stays under the pointer, and a click on it jumps to its session", stays == id && missed == 0 && unlit && gone && jumps.SequenceEqual([id]), $"{stays ?? "-"}, beside it {missed}, unlit {unlit}, gone {gone}, jumps {string.Join(",", jumps)}");
 
         // A click on the card: the list is not to lie over the window that comes up, now or in a moment.
         // It is back once the pointer has been somewhere else.
@@ -538,6 +583,41 @@ public static partial class SelfTest
         Click(strip, end);
         Check("a click goes to the process its session runs in now", moved && await Until(() => Volatile.Read(ref jumpedTo) == 7, 500), $"listed {moved}, process {jumpedTo}");
 
+        // T3 Code runs the session: a subagent with a thread of its own lights up under the pointer, and a click
+        // opens that. One without (the last) is as the rest of the list. A row pressed counts on that row only.
+        WatchedSubagent[] threads = [.. cards[0].Session.Subagents, new(T3CodeThreads.Kind, SessionState.Thinking) { Thread = new T3Thread("t3") }, new(T3CodeThreads.Kind, null)];
+        overlay.Show(new WatcherOverlay.Content([cards[0] with { Session = cards[0].Session with { Entrypoint = T3CodeThreads.Entrypoint, Subagents = threads } }, .. cards.Skip(1)], look, 0));
+        jumps.Clear();
+        var lights = new List<int?>();
+        for (var i = 0; i < threads.Length; i++)
+        {
+            await OnRowAsync(i);
+            lights.Add(overlay.Probe.Lit);
+            if (i == 1)
+            {
+                Win32.PostMessageW(list, down, 0, In(list, Row(1)));
+                Win32.PostMessageW(list, up, 0, In(list, Row(2)));
+            }
+            Click(list, Row(i));
+            await Until(() => jumps.Count > i, 500);
+        }
+        Check("a click on a subagent with a thread of its own opens that, and it is lit under the pointer", lights.SequenceEqual([0, 1, 2, null]) && jumps.SequenceEqual([$"{id}/a0", $"{id}/a1", $"{id}/t3", id]),
+            $"lit {string.Join(",", lights.Select(l => l?.ToString() ?? "-"))}, jumps {string.Join(",", jumps)}");
+        // The menu is the card's, so no row is lit while it is up, nor with the pointer back on the card.
+        await OnRowAsync(1);
+        lights = [overlay.Probe.Lit];
+        asked = await MenuAsync(list, Row(1));
+        await Task.Delay(150);
+        lights.Add(overlay.Probe.Lit);
+        overlay.MenuClosed(picked: false);
+        await Task.Delay(150);
+        lights.Add(overlay.Probe.Lit);
+        Move(strip, end);
+        Win32.PostMessageW(list, leave, 0, 0);
+        await Task.Delay(150);
+        lights.Add(overlay.Probe.Lit);
+        Check("a row is lit only while a click would open it", asked && lights.SequenceEqual([1, null, 1, null]) && overlay.Probe.Listed == id, $"asked {asked}, lit {string.Join(",", lights.Select(l => l?.ToString() ?? "-"))}");
+
         // Straight at the marks beside the first of the six bars, the farthest from the middle.
         await LeaveAsync();
         var rested = Lies(0, null);
@@ -600,6 +680,19 @@ public static partial class SelfTest
             var listed = await Until(() => overlay.Probe.Listed == id && Win32.IsWindowVisible(list), 1500);
             await Task.Delay(200);
             return listed && overlay.Probe.Listed == id;
+        }
+        // The middle of a row of the list, and the pointer over to it from the card.
+        Win32.POINT Row(int row)
+        {
+            Win32.GetWindowRect(list, out var at);
+            return new Win32.POINT { X = at.Left + at.Width / 2, Y = (int)(at.Top + (WatcherArt.ListMargin + (WatcherArt.ListPadV + WatcherArt.RowTitle + row * (WatcherArt.RowTitle + WatcherArt.RowState + WatcherArt.RowGap)) * look.Scale) * dpi) };
+        }
+        async Task OnRowAsync(int row)
+        {
+            await OpenAsync();
+            Move(list, Row(row));
+            Win32.PostMessageW(strip, leave, 0, 0);
+            await Task.Delay(150);
         }
         // Away from it, until every card is a bar again.
         async Task LeaveAsync()

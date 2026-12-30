@@ -31,7 +31,7 @@
                     ui:GridProbe.Name="title" />
 
                 <StackPanel Spacing="{StaticResource SpaceXs}" ui:GridProbe.Area="page" ui:GridProbe.Name="cards">
-                    <toolkit:SettingsCard Description="A small bar at the edge of the main display for each running Claude Code session, in a terminal or in VS Code, Cursor or Windsurf. Point at them to open the cards, stay on one with subagents to see what each works on, click one to jump to its session, right-click for more." Header="Agent watchers">
+                    <toolkit:SettingsCard Description="A small bar at the edge of the main display for each running Claude Code session, in a terminal or in VS Code, Cursor or Windsurf. Point at them to open the cards, and stay on one with subagents to see what each works on. Click a card to jump to its session, or a subagent T3 Code runs to open its thread. Right-click for more." Header="Agent watchers">
                         <toolkit:SettingsCard.HeaderIcon>
                             <FontIcon Glyph="&#xE7B3;" />
                         </toolkit:SettingsCard.HeaderIcon>

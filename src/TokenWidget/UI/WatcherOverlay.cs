@@ -9,6 +9,7 @@ namespace TokenWidget.UI;
 /// A click on a card jumps to its session, a right click opens its menu, a drag moves the strip up
 /// or down. Resting on a card with subagents opens a list of them beside it: a second window of the
 /// same kind, whose pointer messages feed the same rules, so the pointer moves freely between the two.
+/// A subagent with a thread of its own in T3 Code lights up under the pointer, and a click opens that.
 ///
 /// A borderless layered window above everything, never activated. Windows lets clicks through a
 /// layered window wherever its pixels are fully transparent, so the strip takes the pointer only
@@ -62,12 +63,16 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
     // The list of one card's subagents.
     private WatcherList? _list;                    // what it shows; null: it is not on screen
     private string? _listFor;                      // whose subagents those are
+    private WatcherCard _listCard;                 // and the card, as listed
+    private int? _lit;                             // the row drawn as the one a click opens
     private int _listX, _listY;
     private float _listIn;                         // 0 to 1 as it fades in
-    private bool _listShown, _listPressed;
+    private bool _listShown;
+    private string? _listPress;                    // what the button went down on
 
-    /// A click on a session's card. Runs on the overlay's thread.
-    public Action<WatchedSession>? Jump { get; set; }
+    /// A click on a session's card, or on one of its subagents that has a thread of its own (null: the
+    /// session itself). Runs on the overlay's thread.
+    public Action<WatchedSession, WatchedSubagent?>? Jump { get; set; }
 
     /// A right click on a session's card, at a screen point. Call MenuClosed when the menu is gone:
     /// the cards hold still until then.
@@ -79,8 +84,9 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
     /// Where the pointer is on the screen. The self-test moves one of its own, never the real one.
     internal Func<Win32.POINT> Cursor { get; init; } = () => { Win32.GetCursorPos(out var at); return at; };
 
-    /// The two windows and whose subagents are listed, for the self-test. A list that only fades out is none.
-    internal (nint Strip, nint List, string? Listed) Probe => (_hwnd, _listHwnd, _list is not null && _listFor == _over.Listed ? _listFor : null);
+    /// The two windows, whose subagents are listed and which row is lit, for the self-test. A list that only
+    /// fades out is none.
+    internal (nint Strip, nint List, string? Listed, int? Lit) Probe => (_hwnd, _listHwnd, _list is not null && _listFor == _over.Listed ? _listFor : null, _lit);
 
     public WatcherOverlay()
     {
@@ -218,8 +224,9 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
         return false;
     }
 
-    /// The list stands for its card: a click on it jumps to the session, a right click opens the menu.
-    /// The unseen margin around it only keeps it open: a click there was meant for what lies under it.
+    /// A click on a lit row opens that subagent. The rest of the list stands for its card: a click jumps to
+    /// the session, and a right click anywhere on it opens the menu. The unseen margin around it only keeps
+    /// it open: a click there was meant for what lies under it.
     private bool OnListMessage(uint message, nint lParam)
     {
         switch (message)
@@ -230,22 +237,23 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
                 Animate(_hwnd);
                 return true;
             case WM_MOUSELEAVE:
-                _listPressed = false;
+                _listPress = null;
                 if (!_pressed) Repoint(_hwnd);
                 return true;
             case WM_LBUTTONDOWN:
-                _listPressed = Clicked() is not null;
+                _listPress = Clicked() is { } pressed ? Name(pressed) : null;
                 return true;
             case WM_LBUTTONUP:
-                if (_listPressed && Clicked() is { } clicked)
+                // Where it went down: the rows move up when a subagent above them is done.
+                if (Clicked() is { } clicked && Name(clicked) == _listPress)
                 {
-                    Go(clicked);
+                    Go(clicked.Card, clicked.Subagent);
                     Repoint(_hwnd);
                 }
-                _listPressed = false;
+                _listPress = null;
                 return true;
             case WM_RBUTTONUP:
-                if (Clicked() is { } card) OpenMenu(card);
+                if (Clicked() is { } asked) OpenMenu(asked.Card);
                 return true;
             case WM_MOUSEACTIVATE:
             case WM_CLOSE:   // the strip's to close
@@ -253,20 +261,33 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
         }
         return false;
 
-        WatcherCard? Clicked()
+        (WatcherCard Card, WatchedSubagent? Subagent)? Clicked()
         {
             int x = (short)(lParam & 0xFFFF), y = (short)((lParam >> 16) & 0xFFFF);
-            var margin = WatcherArt.ListMargin * _dpi;
-            if (_list is not { } list || x < margin || y < margin || x >= list.Width - margin || y >= list.Height - margin) return null;
-            return _cards.Where(c => c.Session.Id == _over.Listed).Select(c => (WatcherCard?)c).FirstOrDefault();
+            if (_list is not { } list || _listFor != _over.Listed || !WatcherArt.OnPanel(list, _dpi, x, y)) return null;
+            return (_listCard, RowAt(x, y) is { } row ? _listCard.Session.Subagents[row] : null);
         }
+
+        static string Name((WatcherCard Card, WatchedSubagent? Subagent) on) => $"{on.Card.Session.Id}|{on.Subagent?.Thread?.Id ?? on.Subagent?.Id}";
     }
 
-    /// To the card's session, its list out of the way of the window that comes up.
-    private void Go(WatcherCard card)
+    /// The row at a point of the list's window, if that subagent has a thread of its own to open.
+    private int? RowAt(int x, int y) =>
+        _list is { } list && WatcherArt.RowAt(list, _look, _dpi, x, y) is { } row && T3CodeThreads.HasThread(_listCard.Session, _listCard.Session.Subagents[row]) ? row : null;
+
+    /// The row to light: the one under the pointer. None while the menu is up, which is the card's.
+    private int? Lit()
+    {
+        if (!_onList || _menuFor is not null) return null;
+        var at = Cursor();
+        return RowAt(at.X - _listX, at.Y - _listY);
+    }
+
+    /// To the card's session, or to one of its subagents, the list out of the way of the window that comes up.
+    private void Go(WatcherCard card, WatchedSubagent? subagent = null)
     {
         _over.Clicked(card.Session.Id);
-        Jump?.Invoke(card.Session);
+        Jump?.Invoke(card.Session, subagent);
     }
 
     /// Asks for one WM_MOUSELEAVE once the pointer leaves the window. Only for a pointer that is on it:
@@ -555,8 +576,14 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
             PlaceList();
         }
         if (_list is null) return false;
+        var relit = Lit() != _lit;
+        if (relit) DrawList();
         var to = _listFor == _over.Listed ? 1f : 0f;
-        if (_listIn == to && to > 0) return false;
+        if (_listIn == to && to > 0)
+        {
+            if (relit) ShowList();
+            return false;
+        }
         var step = lively ? (float)(elapsed / 0.12) : 1;
         _listIn = to > _listIn ? MathF.Min(to, _listIn + step) : MathF.Max(to, _listIn - step);
         if (_listIn <= 0 && to <= 0) { HideList(); return false; }   // its first frame may be at 0 as well
@@ -582,11 +609,19 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
         var (left, top) = WatcherArt.ListAt(index, _cards, poses, list, _look, _dpi, _width, _height, _over.Shift(_cards, poses, _look, _dpi));
         var x = _x + (int)MathF.Round(left);
         var y = Math.Clamp(_y + (int)MathF.Round(top), _work.Top - past, Math.Max(_work.Top - past, _work.Bottom + past - list.Height));
+        _listCard = _cards[index];
         if (list.Same(_list) && x == _listX && y == _listY) return;
         var redraw = !list.Same(_list);
         (_list, _listX, _listY) = (list, x, y);
-        if (redraw) WatcherArt.DrawList(_panel.Canvas(list.Width, list.Height), _cards[index], list, _look, _dpi);
+        if (redraw) DrawList();
         if (_listIn > 0) ShowList();
+    }
+
+    private void DrawList()
+    {
+        if (_list is not { } list) return;
+        _lit = Lit();
+        WatcherArt.DrawList(_panel.Canvas(list.Width, list.Height), _listCard, list, _look, _dpi, _lit);
     }
 
     private void ShowList()
@@ -603,7 +638,7 @@ internal sealed unsafe partial class WatcherOverlay : IDisposable
     {
         if (_listShown) ShowWindow(_listHwnd, SW_HIDE);
         if (_onList) _hover = false;   // nothing is left under the pointer
-        (_list, _listFor, _listIn, _listShown, _onList, _listPressed) = (null, null, 0, false, false, false);
+        (_list, _listFor, _listIn, _listShown, _onList, _listPress, _lit) = (null, null, 0, false, false, null, null);
     }
 
     /// No list any more, at once: the strip is dragged or hidden.

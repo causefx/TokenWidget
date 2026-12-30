@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32;
 using TokenWidget.Core.Activity;
 
 namespace TokenWidget.UI;
@@ -72,7 +73,8 @@ internal static unsafe partial class Processes
 /// A click on a watcher: brings the session's terminal or editor to the front.
 ///
 /// A session started by the VS Code extension (or a fork's: Cursor, Windsurf, VSCodium) opens on its
-/// own panel through the extension's link. Any other one runs in a console, and Windows says which
+/// own panel through the extension's link, and one T3 Code runs on its thread there through T3 Code's:
+/// so does a subagent that has a thread of its own. Any other one runs in a console, and Windows says which
 /// window shows a console: a classic console window is the window itself, and a pseudo console
 /// (Windows Terminal, an editor's terminal) is owned by the window it is drawn in. With no console to
 /// go by, the nearest app up the chain of what started the session comes to the front.
@@ -89,18 +91,22 @@ internal static unsafe partial class SessionJump
         ("Windsurf.exe", "windsurf"), ("VSCodium.exe", "vscodium"),
     ];
 
-    /// Off the UI thread: it lists every process. True when something came to the front.
-    public static bool Go(WatchedSession session)
+    /// subagent: the one to open, not the session. Off the UI thread: it lists every process, and may read
+    /// T3 Code's database. True when something came to the front.
+    public static bool Go(WatchedSession session, WatchedSubagent? subagent = null)
     {
         var all = Processes.All();
         var chain = Processes.Chain(session.Pid, all);
         // What Explorer started is the app; Explorer itself is the desktop, never a session's window.
         var shell = chain.FindIndex(pid => all.TryGetValue(pid, out var p) && p.Exe.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase));
         if (shell >= 0) chain.RemoveRange(shell, chain.Count - shell);
-        if (EditorLink(session, [.. chain.Select(pid => all.TryGetValue(pid, out var p) ? p.Exe : "")]) is { } link)
+        var link = Taken(T3CodeThreads.Scheme) ? AgentWatch.ThreadLink(session, subagent) : null;
+        link ??= EditorLink(session, [.. chain.Select(pid => all.TryGetValue(pid, out var p) ? p.Exe : "")]);
+        if (link is not null)
         {
-            // The editor's window first: an editor that is already running takes the link without
-            // coming to the front, and it opens the session in the window used last, so this one.
+            // The app's window first: an editor that is already running takes the link without coming to
+            // the front, and it opens the session in the window used last, so this one. T3 Code comes by
+            // itself, but only once a second copy of it has started and handed the link over.
             var editor = AppWindow(chain, session.ProjectName);
             if (editor != 0) Activate(editor);
             try
@@ -119,6 +125,14 @@ internal static unsafe partial class SessionJump
         if (window == 0) return false;
         Activate(window);
         return true;
+    }
+
+    /// Whether an app on this PC opens links of this kind. T3 Code's desktop app does, its server alone does
+    /// not, and for a link nobody takes Windows offers to look for an app.
+    private static bool Taken(string scheme)
+    {
+        using var command = Registry.ClassesRoot.OpenSubKey($@"{scheme}\shell\open\command");
+        return command is not null;
     }
 
     /// "vscode://anthropic.claude-code/open?session=<id>" for a session the extension started, in the

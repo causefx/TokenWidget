@@ -36,6 +36,9 @@ public static class AppPaths
     /// runs look next to their store, never at the real one.
     public static string T3Code => IsOverridden ? Store + ".t3.sqlite" : Core.Activity.T3CodeThreads.DefaultDatabase;
 
+    /// The file with T3 Code's id of this PC, for its links. Null: next to its database.
+    public static string? T3Environment => IsOverridden ? Store + ".t3-environment" : null;
+
     /// Claude Code's user settings, where the approval hook goes: one per account, since Claude Code
     /// started with CLAUDE_CONFIG_DIR reads that folder's. Test runs use their own copy, or none.
     public static IReadOnlyList<string> ClaudeSettings =>

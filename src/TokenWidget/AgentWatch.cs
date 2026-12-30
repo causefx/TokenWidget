@@ -14,7 +14,7 @@ namespace TokenWidget;
 /// seeded session as running, since its process is made up.
 public sealed class AgentWatch(AppModel model, DispatcherQueue ui)
 {
-    private static readonly T3CodeThreads T3 = new(AppPaths.T3Code);
+    private static readonly T3CodeThreads T3 = new(AppPaths.T3Code, AppPaths.T3Environment);
     private readonly SessionMonitor _monitor = new(App.IsTestRun ? _ => DateTimeOffset.UnixEpoch : Processes.Started, AppPaths.Asking, T3);
     private readonly SemaphoreSlim _poke = new(0, 1);
     private readonly Lock _gate = new();
@@ -105,10 +105,14 @@ public sealed class AgentWatch(AppModel model, DispatcherQueue ui)
     private static string StatesOf(string key) =>
         string.Join("\n", key.Split('\n').Select(line => string.Join('|', line.Split('|').Take(3))));
 
+    /// The link that opens a session's thread in T3 Code, or the thread of one of its subagents. Null for a
+    /// session T3 Code does not run. Any thread.
+    internal static string? ThreadLink(WatchedSession session, WatchedSubagent? subagent) => T3.LinkTo(session, subagent);
+
     /// A card's right-click menu.
     public static List<TrayMenuItem> MenuFor(WatchedSession session, Action jump, Action hide) =>
     [
-        new("Jump to session", jump, Enabled: session.Pid > 0),
+        new("Jump to session", jump, Enabled: session.Pid > 0 || session.Entrypoint == T3CodeThreads.Entrypoint),
         TrayMenuItem.Separator,
         new("Open folder", () => Open(session.ProjectPath), Enabled: Directory.Exists(session.ProjectPath)),
         new("Copy path", () => Copy(session.ProjectPath)),

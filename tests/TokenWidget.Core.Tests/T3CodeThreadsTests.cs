@@ -9,7 +9,7 @@ public sealed class T3CodeThreadsTests : IDisposable
 
     public void Dispose()
     {
-        foreach (var end in new[] { "", "-wal", "-shm" }) File.Delete(_file + end);
+        foreach (var end in new[] { "", "-wal", "-shm", ".environment" }) File.Delete(_file + end);
     }
 
     private static WatchedSession Session(string id, SessionState state, string account = "", params string[] subagents) =>
@@ -126,7 +126,7 @@ public sealed class T3CodeThreadsTests : IDisposable
         [
             // Asked more than once: the run that is not over counts, or the last one.
             new("parent", "child", false) { Title = "Fix the header", Since = T.AddMinutes(-50) },
-            new("parent", "child", true) { Title = "Fix the header again", Model = "claude-haiku-5-5", Since = T.AddMinutes(-9) },
+            new("parent", "child", true) { Title = "Fix the header again", Model = "claude-haiku-5-5", Since = T.AddMinutes(-9), Thread = new("t2") },
             new("parent", null, true) { Title = "Draw a logo", Model = "gemini-4-hydrogen", Since = T.AddMinutes(-6) },
             // Done itself, by T3 Code's word and its own, with a subagent of its own still at work.
             new("child", "deep", false) { Title = "Look it up", Since = T.AddMinutes(-3) },
@@ -137,7 +137,7 @@ public sealed class T3CodeThreadsTests : IDisposable
             new("general-purpose", SessionState.Subagent) { Task = "Compare the flows", Since = T.AddMinutes(-20) },
             new("Explore", SessionState.Thinking) { Task = "Find the login page", Since = T.AddMinutes(-4), Level = 1 },
             // The model is the one that answers, and the time and account are the child's own.
-            new(T3CodeThreads.Kind, SessionState.Subagent) { Task = "Fix the header again", Model = "claude-opus-5-5", Since = T.AddMinutes(-9), Account = "work" },
+            new(T3CodeThreads.Kind, SessionState.Subagent) { Task = "Fix the header again", Model = "claude-opus-5-5", Since = T.AddMinutes(-9), Account = "work", Thread = new("t2") },
             new("Plan", SessionState.Subagent) { Account = "work", Level = 1 },
             new("web-fetch", SessionState.Thinking) { Account = "work", Level = 2 },
             new("web-fetch", SessionState.Thinking) { Account = "work", Level = 1 },
@@ -239,6 +239,50 @@ public sealed class T3CodeThreadsTests : IDisposable
     }
 
     [Fact]
+    public void ARowOpensItsOwnThreadAndTheCardItsSessions()
+    {
+        var threads = new T3CodeThreads(_file, _file + ".environment");
+        var session = Session("claude-parent", SessionState.Thinking);
+        string? Link(string? agent) => threads.LinkTo(session, agent is null ? null : new WatchedSubagent("Explore", null) { Id = agent });
+        Assert.Null(Link("a11"));   // no T3 Code here
+
+        // T3 Code's own ids have "%3A" in them, and a task on another PC has that one's id.
+        Write([.. Tables, Before("t1", "claude-before"), Thread("t1", "claude-parent"), Thread("thread:task:command%3Amcp%3A1", "claude-child"),
+            Task("1", "t1", "'thread:task:command%3Amcp%3A1'", "app_owned", "running"),
+            Task("2", "t1", "NULL", "app_owned", "running", """{"remoteChild":{"environmentId":"env 2","threadId":"t/9"}}"""),
+            Task("3", "t1", "'thread:subagent:11'", "provider_native", "running", """{"nativeTaskRef":{"nativeId":"a11"}}"""),
+            Task("4", "t1", "'thread:subagent:20'", "provider_native", "running", """{"nativeTaskRef":{"nativeId":"w2"},"workflow":{"agents":[{"agentId":"a21","childThreadId":"thread:subagent:21"},{"agentId":"a22","childThreadId":"thread:subagent:22"},{"agentId":"a23"}]}}"""),
+            Task("5", "t1", "'t5'", "provider_native", "running", "{oops")]);
+        var tasks = threads.Children().Select(c => new WatchedSubagent(T3CodeThreads.Kind, null) { Thread = c.Thread }).OrderBy(s => s.Thread?.Environment).ToList();
+        Assert.Equal([new T3Thread("thread:task:command%3Amcp%3A1"), new T3Thread("t/9", "env 2")], tasks.Select(s => s.Thread!.Value));
+
+        // Which PC this is, T3 Code keeps in a file: without it only the other one's task can be opened.
+        Assert.Equal("t3code://threads/env%202/t%2F9", threads.LinkTo(session, tasks[1]));
+        Assert.Null(threads.LinkTo(session, tasks[0]));
+        File.WriteAllText(_file + ".environment", "env-1\n");
+        Assert.Equal("t3code://threads/env-1/thread%3Atask%3Acommand%253Amcp%253A1", threads.LinkTo(session, tasks[0]));
+
+        // Claude Code's own subagents by their id, also those of a workflow. One T3 Code has not heard of, or has
+        // no thread for, leads to the session that lists it.
+        Assert.Equal("t3code://threads/env-1/thread%3Asubagent%3A11", Link("a11"));
+        Assert.Equal("t3code://threads/env-1/thread%3Asubagent%3A22", Link("a22"));
+        foreach (var other in new[] { "a23", "a99", null }) Assert.Equal("t3code://threads/env-1/t1", Link(other));
+        // A session T3 Code does not have, or the one this thread was on before.
+        foreach (var id in new[] { "closed", "claude-before" }) Assert.Null(threads.LinkTo(session with { Id = id }, null));
+
+        // Only in a session T3 Code runs: in a terminal the same subagent has no thread.
+        var own = new WatchedSubagent("Explore", null) { Id = "a11" };
+        Assert.True(T3CodeThreads.HasThread(session, own) && T3CodeThreads.HasThread(session, tasks[0]));
+        Assert.False(T3CodeThreads.HasThread(session, new WatchedSubagent(T3CodeThreads.Kind, null)) || T3CodeThreads.HasThread(session with { Entrypoint = "cli" }, own));
+        Assert.Null(threads.LinkTo(session with { Entrypoint = "cli" }, own));
+
+        // An update changed the shape: a task's thread is still known from the last scan, the others are not.
+        Write("ALTER TABLE orchestration_v2_projection_subagents RENAME TO moved");
+        Assert.Null(Link("a11"));
+        Assert.NotNull(threads.LinkTo(session, tasks[0]));
+    }
+
+    [Fact]
     public void TheDatabaseSaysWhichSessionsBelongTogether()
     {
         var threads = new T3CodeThreads(_file);
@@ -255,11 +299,11 @@ public sealed class T3CodeThreadsTests : IDisposable
             Task("3", "t1", "'t8'", "app_owned", "running"), Task("4", "t1", "NULL", "app_owned", "running", "{oops"), Task("5", "t1", "'t9'", "provider_native", "running")]);
         Assert.Equal(
             [
-                new("claude-parent", null, true), new("claude-parent", null, true),
-                new("claude-parent", "claude-child", true) { Title = "3D model: paper boat", Model = "claude-opus-5-6", Since = new(2026, 12, 23, 11, 46, 5, 519, TimeSpan.Zero) },
-                new("claude-parent", "claude-done", false) { Title = "Fix the header", Model = "claude-haiku-5-5", Ended = new(2026, 12, 23, 0, 0, 0, TimeSpan.Zero) },
+                new("claude-parent", null, true), new("claude-parent", null, true) { Thread = new("t8") },
+                new("claude-parent", "claude-child", true) { Title = "3D model: paper boat", Model = "claude-opus-5-6", Since = new(2026, 12, 23, 11, 46, 5, 519, TimeSpan.Zero), Thread = new("t2") },
+                new("claude-parent", "claude-done", false) { Title = "Fix the header", Model = "claude-haiku-5-5", Ended = new(2026, 12, 23, 0, 0, 0, TimeSpan.Zero), Thread = new("t3") },
             ],
-            threads.Children().OrderBy(c => c.Session, StringComparer.Ordinal));
+            threads.Children().OrderBy(c => c.Session, StringComparer.Ordinal).ThenBy(c => c.Thread?.Id, StringComparer.Ordinal));
         Assert.Null(threads.Problem);
 
         // An update changed the shape: nothing is found, and the reason is kept for the log.

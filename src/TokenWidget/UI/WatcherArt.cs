@@ -438,10 +438,30 @@ internal static class WatcherArt
         return (look.LeftSide ? inner + (ListAway - ListMargin) * dpi : inner - (ListAway - ListMargin) * dpi - list.Width, r.Y + r.Height / 2 - list.Height / 2f);
     }
 
+    /// Whether a point of the list's window is on its panel, not on the unseen margin around it.
+    public static bool OnPanel(WatcherList list, float dpi, float x, float y) =>
+        new WatcherBox(ListMargin * dpi, ListMargin * dpi, list.Width - 2 * ListMargin * dpi, list.Height - 2 * ListMargin * dpi).Has(x, y);
+
+    /// The row at a point of the list's window: each reaches halfway to the next one, so there is no gap
+    /// between two. Null: none, or the line that counts the rest.
+    public static int? RowAt(WatcherList list, WatcherLook look, float dpi, float x, float y)
+    {
+        var row = MathF.Floor((y - RowBox(0, list.Width, look, dpi).Y) / ((RowTitle + RowState + RowGap) * look.Scale * dpi));
+        return OnPanel(list, dpi, x, y) && row >= 0 && row < list.Rows.Count ? (int)row : null;
+    }
+
+    /// Where a row lies in the list's window, with its half of the space to the next ones.
+    private static WatcherBox RowBox(int row, float width, WatcherLook look, float dpi)
+    {
+        var s = look.Scale * dpi;
+        var (inset, tall) = ((ListPadV - RowGap / 2) * s, (RowTitle + RowState + RowGap) * s);
+        return new(ListMargin * dpi + inset, ListMargin * dpi + inset + row * tall, width - 2 * (ListMargin * dpi + inset), tall);
+    }
+
     /// The list of a card's subagents: for each its task, and under it what it does, what it is and for
     /// how long. The panel is the cards', edged in the color of the marks it explains. Everything around
-    /// it is unseen but takes the pointer.
-    public static void DrawList(PixelCanvas canvas, WatcherCard card, WatcherList list, WatcherLook look, float dpi)
+    /// it is unseen but takes the pointer. lit: the row a click would open.
+    public static void DrawList(PixelCanvas canvas, WatcherCard card, WatcherList list, WatcherLook look, float dpi, int? lit = null)
     {
         canvas.Clear(0x01000000);
         var s = look.Scale * dpi;
@@ -458,6 +478,12 @@ internal static class WatcherArt
         canvas.FillRoundRect(x, y, width, height, radius, Argb(0x0B0B0D, 0.93f));
         if (neon) canvas.StrokeRoundRect(x + 0.75f * dpi, y + 0.75f * dpi, width - 1.5f * dpi, height - 1.5f * dpi, radius, 1.5f * dpi, Argb(edge, 0.6f));
         else canvas.StrokeRoundRect(x + 0.5f * dpi, y + 0.5f * dpi, width - dpi, height - dpi, radius, dpi, Argb(edge, 0.3f));
+
+        if (lit is { } under)
+        {
+            var box = RowBox(under, canvas.Width, look, dpi);
+            canvas.FillRoundRect(box.X, box.Y, box.Width, box.Height, 5 * dpi, Argb(0xFFFFFF, 0.09f));
+        }
 
         var dim = Argb(0xFFFFFF, 0.6f);
         var right = x + width - ListPadH * s;

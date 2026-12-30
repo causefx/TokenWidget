@@ -3,6 +3,9 @@ using Microsoft.Data.Sqlite;
 
 namespace TokenWidget.Core.Activity;
 
+/// A thread in T3 Code. Environment: T3 Code's id of the machine it is on; null for this one.
+public readonly record struct T3Thread(string Id, string? Environment = null);
+
 /// A thread T3 Code started for another one (its delegate_task tool). Parent and Session are Claude
 /// Code session ids; Session is null when the child has none yet, or runs on another machine.
 /// Running: T3 Code says its work is not over.
@@ -14,6 +17,8 @@ public sealed record T3Child(string Parent, string? Session, bool Running)
     public DateTimeOffset? Since { get; init; }
     /// When its work was over, for one that came to an end by itself.
     public DateTimeOffset? Ended { get; init; }
+    /// The thread itself. Null: T3 Code has not made it yet.
+    public T3Thread? Thread { get; init; }
 }
 
 /// Which Claude Code sessions T3 Code started for which. T3 Code runs each delegated task as a session
@@ -25,14 +30,18 @@ public sealed record T3Child(string Parent, string? Session, bool Running)
 /// never its prompt or result), and closes it again. Its shape can change with any T3 Code update: then
 /// nothing is found, and every session is a bar of its own as before.
 ///
-/// Not thread safe: one caller at a time.
-public sealed class T3CodeThreads(string database)
+/// environmentFile: where T3 Code keeps its id of this PC, which its links name; next to the database if
+/// not given. Not thread safe, but for LinkTo: one caller at a time.
+public sealed class T3CodeThreads(string database, string? environmentFile = null)
 {
     /// What Claude Code's registry says about a session T3 Code started.
     public const string Entrypoint = "t3-code";
 
     /// The kind of subagent a child is.
     public const string Kind = "T3 Code";
+
+    /// What T3 Code's links begin with ("t3code://threads/<machine>/<thread>").
+    public const string Scheme = "t3code";
 
     /// How long a thread may take to go on once a task it waited for is done: T3 Code hands it the result,
     /// and may have to start its process again first. With a conversation of 100 MB that took 21 seconds here.
@@ -52,33 +61,39 @@ public sealed class T3CodeThreads(string database)
         if (!File.Exists(database)) return _last = [];
         try
         {
-            using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = database, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 1 }.ToString());
-            db.Open();
+            using var db = Open();
             using var command = db.CreateCommand();
             // Each thread's record names the session its agent runs: for Claude, Claude Code's session id. A
             // thread that went to another account, or was cleared, has one for each session it ever had: only
             // the one it is on now counts.
             command.CommandText = """
+                WITH tasks AS (SELECT subagent_id, thread_id, child_thread_id, status, completed_at, CASE WHEN json_valid(payload_json) THEN payload_json END AS about
+                               FROM orchestration_v2_projection_subagents WHERE origin = 'app_owned')
                 SELECT DISTINCT json_extract(p.payload_json, '$.nativeThreadRef.nativeId'),
                                 json_extract(c.payload_json, '$.nativeThreadRef.nativeId'),
                                 s.completed_at IS NULL AND s.status NOT IN ('completed', 'failed', 'cancelled', 'interrupted'),
-                                CASE WHEN json_valid(s.payload_json) THEN json_extract(s.payload_json, '$.title') END,
-                                CASE WHEN json_valid(s.payload_json) THEN coalesce(json_extract(s.payload_json, '$.executedModel'), json_extract(s.payload_json, '$.model')) END,
-                                CASE WHEN json_valid(s.payload_json) THEN json_extract(s.payload_json, '$.startedAt') END,
+                                json_extract(s.about, '$.title'),
+                                coalesce(json_extract(s.about, '$.executedModel'), json_extract(s.about, '$.model')),
+                                json_extract(s.about, '$.startedAt'),
                                 CASE WHEN s.status IN ('completed', 'failed') THEN s.completed_at END,
+                                coalesce(s.child_thread_id, json_extract(s.about, '$.remoteChild.threadId')),
+                                CASE WHEN s.child_thread_id IS NULL THEN json_extract(s.about, '$.remoteChild.environmentId') END,
                                 s.subagent_id
-                FROM orchestration_v2_projection_subagents s
+                FROM tasks s
                 JOIN orchestration_v2_projection_threads pt ON pt.thread_id = s.thread_id
                 JOIN orchestration_v2_projection_provider_threads p ON p.provider_thread_id = pt.active_provider_thread_id AND json_valid(p.payload_json)
                 LEFT JOIN orchestration_v2_projection_threads ct ON ct.thread_id = s.child_thread_id
                 LEFT JOIN orchestration_v2_projection_provider_threads c ON c.provider_thread_id = ct.active_provider_thread_id AND json_valid(c.payload_json)
-                WHERE s.origin = 'app_owned'
                 """;
             using var rows = command.ExecuteReader();
             var children = new List<T3Child>();
             while (rows.Read())
                 if (Text(0) is { } parent)
-                    children.Add(new T3Child(parent, Text(1), rows.GetBoolean(2)) { Title = Watchers.OneLine(Text(3)), Model = Text(4), Since = Time(5), Ended = Time(6) });
+                    children.Add(new T3Child(parent, Text(1), rows.GetBoolean(2))
+                    {
+                        Title = Watchers.OneLine(Text(3)), Model = Text(4), Since = Time(5), Ended = Time(6),
+                        Thread = Text(7) is { } thread ? new T3Thread(thread, Text(8)) : null,
+                    });
             return _last = children;
 
             string? Text(int column) => rows.IsDBNull(column) ? null : rows.GetString(column);
@@ -94,6 +109,71 @@ public sealed class T3CodeThreads(string database)
         {
             Problem = e.Message;
             return _last = [];
+        }
+    }
+
+    private SqliteConnection Open()
+    {
+        var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = database, Mode = SqliteOpenMode.ReadOnly, Pooling = false, DefaultTimeout = 1 }.ToString());
+        try { db.Open(); }
+        catch { db.Dispose(); throw; }
+        return db;
+    }
+
+    /// Whether one of a session's subagents has a thread of its own in T3 Code: a task T3 Code handed out,
+    /// and also each of Claude Code's own in a session T3 Code runs.
+    public static bool HasThread(WatchedSession session, WatchedSubagent subagent) =>
+        session.Entrypoint == Entrypoint && (subagent.Thread is not null || subagent.Id is not null);
+
+    /// The link that opens the thread of a session's subagent in T3 Code, or of the session itself (null).
+    /// For a click, on any thread: it asks the database for the one id that no scan needs. A subagent whose
+    /// thread is not to be found leads to its session's, where T3 Code lists it. Null: T3 Code does not run
+    /// the session, or does not say.
+    public string? LinkTo(WatchedSession session, WatchedSubagent? subagent)
+    {
+        if (session.Entrypoint != Entrypoint) return null;
+        try
+        {
+            var thread = subagent?.Thread;
+            if (thread is null)
+            {
+                if (!File.Exists(database)) return null;
+                using var db = Open();
+                // One of Claude Code's own has Claude Code's id for it in its record; an agent of a workflow
+                // has it in the record of the workflow, next to its thread.
+                var id = subagent?.Id is { } agent ? Find(db, agent, """
+                    SELECT child_thread_id FROM orchestration_v2_projection_subagents
+                    WHERE origin = 'provider_native' AND child_thread_id IS NOT NULL AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.nativeTaskRef.nativeId') END = $id
+                    UNION ALL
+                    SELECT json_extract(a.value, '$.childThreadId')
+                    FROM (SELECT CASE WHEN json_valid(payload_json) THEN payload_json END AS about FROM orchestration_v2_projection_subagents WHERE origin = 'provider_native') s,
+                         json_each(s.about, '$.workflow.agents') a
+                    WHERE json_extract(a.value, '$.agentId') = $id
+                    """) : null;
+                id ??= Find(db, session.Id, """
+                    SELECT t.thread_id FROM orchestration_v2_projection_threads t
+                    JOIN orchestration_v2_projection_provider_threads p ON p.provider_thread_id = t.active_provider_thread_id
+                    WHERE CASE WHEN json_valid(p.payload_json) THEN json_extract(p.payload_json, '$.nativeThreadRef.nativeId') END = $id
+                    """);
+                if (id is null) return null;
+                thread = new T3Thread(id);
+            }
+            var environment = thread.Value.Environment
+                ?? File.ReadAllText(environmentFile ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(database))!, "environment-id")).Trim();
+            // T3 Code takes the path apart before it decodes it, and some of its ids have a "%3A" in them.
+            return environment.Length == 0 ? null : $"{Scheme}://threads/{Uri.EscapeDataString(environment)}/{Uri.EscapeDataString(thread.Value.Id)}";
+        }
+        catch (Exception e) when (e is SqliteException or InvalidCastException or IOException or UnauthorizedAccessException) { return null; }
+
+        static string? Find(SqliteConnection db, string id, string sql)
+        {
+            using var command = db.CreateCommand();
+            command.CommandText = sql;
+            command.Parameters.AddWithValue("$id", id);
+            using var rows = command.ExecuteReader();
+            while (rows.Read())
+                if (!rows.IsDBNull(0)) return rows.GetString(0);
+            return null;
         }
     }
 
@@ -188,7 +268,7 @@ public sealed class T3CodeThreads(string database)
                     var subagent = new WatchedSubagent(Kind, doing)
                     {
                         Task = child.Title, Model = session?.Model ?? child.Model, Since = child.Running ? child.Since : null,
-                        Account = session is null || session.Account == top.Account ? null : session.Account, Level = level,
+                        Account = session is null || session.Account == top.Account ? null : session.Account, Level = level, Thread = child.Thread,
                     };
                     return (Subagent: subagent, subagent.Since, Session: session, Works: child.Running || doing is not null);
                 });

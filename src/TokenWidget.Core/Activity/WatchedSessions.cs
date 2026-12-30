@@ -31,6 +31,9 @@ public sealed record WatchedSubagent(string Kind, SessionState? State)
     public string? Account { get; init; }
     /// 0 for the session's own, 1 for a subagent's subagent, and so on.
     public int Level { get; init; }
+    /// The id Claude Code knows it by. Null for a task T3 Code handed out: that one has its Thread.
+    public string? Id { get; init; }
+    public T3Thread? Thread { get; init; }
 }
 
 /// One row of the list beside a card: a subagent's task (or its kind, when none was given), what it is
@@ -850,7 +853,7 @@ public sealed class SessionMonitor(Func<int, DateTimeOffset?> processStarted, st
                     if (quiet < silent && (!info.Finished || written > info.Since) && !Reported(file, live)
                         && HelperTail(file) is var tail && tail?.State != SessionState.Idle && (!info.Finished || tail?.At > info.Since))
                     {
-                        working.Add((IdOf(file), info.Starter, new(info.Kind, tail?.State) { Task = info.Task, Model = tail?.Model, Since = info.Finished ? null : info.Since }));
+                        working.Add((IdOf(file), info.Starter, new(info.Kind, tail?.State) { Id = IdOf(file), Task = info.Task, Model = tail?.Model, Since = info.Finished ? null : info.Since }));
                         if (last is null || written > last) last = written;
                     }
                 }

@@ -438,9 +438,9 @@ public static class Snapshot
     }
 
     /// The list of a card's subagents beside the open strip, as the pointer on the card shows it. Neon:
-    /// three tasks T3 Code handed out, one on another account. Frost: Claude Code's own, one of them
-    /// with subagents, one with no task, one nothing is known about. The same on the left edge, in
-    /// simple mode at 150 %, and with more of them than there is room for.
+    /// three tasks T3 Code handed out, one on another account and lit, as under the pointer. Frost:
+    /// Claude Code's own, one of them with subagents, one with no task, one nothing is known about. The
+    /// same on the left edge, in simple mode at 150 %, and with more of them than there is room for.
     private static void WriteSubagentSheet(bool dark, string path)
     {
         var frost = WatcherLook.Default;
@@ -451,7 +451,7 @@ public static class Snapshot
         WatchedSubagent[] delegated =
         [
             One(T3CodeThreads.Kind, SessionState.ToolExec, "3D models: lighthouse and harbor crane", "claude-opus-5-6", 17),
-            One(T3CodeThreads.Kind, SessionState.Thinking, "3D models: rowing boat", "claude-opus-5-6", 16, account: ""),
+            One(T3CodeThreads.Kind, SessionState.Thinking, "3D models: rowing boat", "claude-opus-5-6", 16, account: "") with { Thread = new T3Thread("t") },
             One(T3CodeThreads.Kind, null, "Texture pass", "gemini-4-hydrogen", 3),
         ];
         WatchedSubagent[] own =
@@ -470,7 +470,7 @@ public static class Snapshot
         }
         PixelCanvas[] scenes =
         [
-            Listed(With(1, delegated, accounts: true), 1, neon, 1),
+            Listed(With(1, delegated, accounts: true), 1, neon, 1, lit: 1),
             Listed(With(0, own), 0, frost, 1),
             Listed(With(3, own), 3, frost with { LeftSide = true }, 1),
             Listed(With(0, own), 0, neon with { Detailed = false }, 1.5f),
@@ -488,7 +488,7 @@ public static class Snapshot
         File.WriteAllBytes(path, Widgets.BarImage.Png(sheet.ToRgba(), sheet.Width, sheet.Height));
         AgentLog.Line($"SNAPSHOT {path}");
 
-        PixelCanvas Listed(IReadOnlyList<WatcherCard> cards, int index, WatcherLook look, float dpi, float room = 2000)
+        PixelCanvas Listed(IReadOnlyList<WatcherCard> cards, int index, WatcherLook look, float dpi, float room = 2000, int? lit = null)
         {
             // As under a pointer that rests on the middle of the card, having come in on its bar.
             var (width, height) = WatcherArt.Box(cards.Count, look, dpi);
@@ -500,7 +500,7 @@ public static class Snapshot
             WatcherArt.Draw(strip, cards, poses, look, dpi, open: true, shift);
             var list = WatcherArt.List(cards[index], look, dpi, room, now);
             using var panel = new PixelCanvas(list.Width, list.Height);
-            WatcherArt.DrawList(panel, cards[index], list, look, dpi);
+            WatcherArt.DrawList(panel, cards[index], list, look, dpi, lit);
             var (left, top) = WatcherArt.ListAt(index, cards, poses, list, look, dpi, width, height, shift);
             int fromX = (int)Math.Min(0, MathF.Round(left)), fromY = (int)Math.Min(0, MathF.Round(top));
             var scene = new PixelCanvas(Math.Max(width, (int)left + list.Width) - fromX, Math.Max(height, (int)top + list.Height) - fromY);
