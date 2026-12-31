@@ -68,6 +68,131 @@ public class PacingTests
     }
 }
 
+public class RunOutTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 15, 12, 0, 0, TimeSpan.Zero);
+
+    /// A 5-hour window that started this long ago.
+    private static RunOut? Session(double used, TimeSpan elapsed, bool critical = false, DateTimeOffset? now = null) =>
+        Pacing.RunsOut(new UsageBucket(used, (now ?? Now) - elapsed + Pacing.SessionWindow), Pacing.SessionWindow, now ?? Now, critical);
+
+    [Fact]
+    public void FarAheadOfPaceItSaysWhenItRunsOutAndWhenAPauseHelps()
+    {
+        // Halfway through, 75 % used: the last quarter lasts 50 minutes, and 25 points are a quarter of 5 hours.
+        var runOut = Session(75, TimeSpan.FromHours(2.5))!;
+        Assert.Equal(Now.AddMinutes(50), runOut.At);
+        Assert.Equal(Now.AddMinutes(75), runOut.BackOnPaceAt);
+    }
+
+    [Theory]
+    [InlineData(0)]      // not used yet
+    [InlineData(30)]     // under pace
+    [InlineData(60)]     // ahead, but still "On track"
+    [InlineData(100)]    // at the limit: the reset says it all
+    public void OtherwiseItSaysNothing(double used) => Assert.Null(Session(used, TimeSpan.FromHours(2.5)));
+
+    [Fact]
+    public void AFewPercentEarlySayNothing()
+    {
+        Assert.Null(Session(8, TimeSpan.FromMinutes(12)));     // 8 % in 12 minutes would run out after 2.5 hours
+        Assert.Null(Session(20, TimeSpan.FromMinutes(4)));
+        Assert.NotNull(Session(25, TimeSpan.FromMinutes(20))); // a quarter gone in 20 minutes is worth a warning
+    }
+
+    [Fact]
+    public void NearlyUsedUpItWarnsThoughOnTrack()
+    {
+        // Half an hour left and 96 % used: only 6 points ahead, and 11 minutes to go.
+        var elapsed = TimeSpan.FromHours(4.5);
+        Assert.Null(Session(96, elapsed));
+        Assert.Equal(Now.AddMinutes(10), Session(96, elapsed, critical: true)!.At);
+        // Out one minute before the reset is no news.
+        Assert.Null(Session(99, TimeSpan.FromMinutes(296), critical: true));
+    }
+
+    [Fact]
+    public void NoResetNoRunOut() => Assert.Null(Pacing.RunsOut(new UsageBucket(90, null), Pacing.SessionWindow, Now, critical: true));
+
+    [Fact]
+    public void ATimeThatHasPassedIsNeverShown()
+    {
+        // 97.5 % after 81 minutes: two minutes left at 12:00:20, and the nearest 5 minutes would be 12:00.
+        var now = Now.AddSeconds(20);
+        Assert.Equal(Now.AddMinutes(5), Session(97.5, TimeSpan.FromMinutes(81), now: now)!.At);
+    }
+
+    [Fact]
+    public void FarOffItRoundsToTheHour()
+    {
+        // Two days into the week and 62 % used: out in 29 hours and 25 minutes.
+        var runOut = Pacing.RunsOut(new UsageBucket(62, Now.AddDays(5)), Pacing.WeekWindow, Now, critical: false)!;
+        Assert.Equal(0, runOut.At.Minute);
+        Assert.InRange(runOut.At - Now, TimeSpan.FromHours(28.9), TimeSpan.FromHours(30));
+        Assert.Equal(0, runOut.BackOnPaceAt.Minute);
+    }
+
+    [Fact]
+    public void ItsWordsNameTheDayOnlyWhenItIsAnother()
+    {
+        var culture = CultureInfo.GetCultureInfo("en-US");
+        var noon = new DateTimeOffset(new DateTime(2026, 12, 15, 12, 0, 0, DateTimeKind.Local));
+        var today = new RunOut(noon.AddMinutes(220), noon.AddMinutes(130));
+        Assert.Matches(@"^Runs out around 3:40\sPM$", today.Text(noon, culture));
+        Assert.Matches(@"^Back on pace at\s2:10\sPM if you pause$", today.PauseText(noon, culture));
+        var later = new RunOut(noon.AddDays(2).AddHours(2), noon.AddDays(1));
+        Assert.Matches(@"^Runs out around Thu\s2:00\sPM$", later.Text(noon, culture));
+        Assert.Matches(@"^Back on pace Wed\s12:00\sPM if you pause$", later.PauseText(noon, culture));
+    }
+}
+
+public class TrayTipTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 15, 12, 0, 0, TimeSpan.Zero);
+
+    private static string Tip(double session, double week, string who = "Claude", string? problem = null) =>
+        UsageSummary.From(new UsageResponse { FiveHour = new(session, Now.AddMinutes(150)), SevenDay = new(week, Now.AddDays(3.5)) })
+            .TrayTip(who, Now, m => m.Severity(), problem);
+
+    [Fact]
+    public void ACalmTipIsTheNumbersAndTheReset() =>
+        Assert.Equal("Claude: Session 42% · Week 18%\nSession resets in 2h30", Tip(42, 18));
+
+    [Fact]
+    public void ALimitThatRunsOutSaysWhenAndHowLongAPauseTakes()
+    {
+        var lines = Tip(75, 18).Split('\n');
+        Assert.Equal(3, lines.Length);
+        Assert.StartsWith("Session runs out around ", lines[1]);
+        Assert.EndsWith(", resets in 2h30", lines[1]);
+        Assert.EndsWith(" if you pause", lines[2]);
+    }
+
+    [Fact]
+    public void AWeekThatRunsOutHasItsOwnLine()
+    {
+        var lines = Tip(42, 70).Split('\n');
+        Assert.Equal("Session resets in 2h30", lines[1]);
+        Assert.StartsWith("Week runs out around ", lines[2]);
+        Assert.StartsWith("Back on pace ", lines[3]);
+    }
+
+    [Fact]
+    public void WhatHasNoRoomIsLeftOutWhole()
+    {
+        Assert.EndsWith(" if you pause\nPaused", Tip(75, 18, problem: "Paused"));
+        // Both run out and the sign-in is gone, on an account with a long name: Windows would cut the last lines short.
+        const string problem = "Not signed in: run Claude Code with CLAUDE_CONFIG_DIR, then /login";
+        foreach (var tip in new[] { Tip(75, 70), Tip(75, 70, problem: problem), Tip(75, 70, "Client projects", "Couldn't update"), Tip(75, 70, "Client projects", problem) })
+        {
+            Assert.InRange(tip.Length, 1, UsageSummary.TrayTipLength);
+            Assert.DoesNotContain("if you pause", tip);
+            Assert.Contains("Session 75% · Week 70%", tip);
+            Assert.True(tip.EndsWith(problem, StringComparison.Ordinal) || tip.Contains("\nSession runs out around ", StringComparison.Ordinal), tip);
+        }
+    }
+}
+
 public class CountdownTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 15, 12, 0, 0, TimeSpan.Zero);

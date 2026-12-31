@@ -19,9 +19,8 @@ public sealed partial class MetricCard : UserControl
         // "Resets in 1h24", then "at 6:47 PM" or "Thu 9:22 PM" on its own line.
         var relative = metric.ShortReset(now);
         ResetText.Text = relative switch { "" => "No reset scheduled", "now" => "Resets now", _ => $"Resets in {relative}" };
-        var absolute = ResetCountdown.Absolute(metric.Bucket.ResetsAt, now);
-        ResetAtText.Text = absolute.Length == 0 ? "" : char.IsDigit(absolute[0]) ? $"at {absolute}" : absolute;
-        ResetAtText.Visibility = absolute.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        ResetAtText.Text = ResetCountdown.At(metric.Bucket.ResetsAt, now);
+        ResetAtText.Visibility = ResetAtText.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         VisualStateManager.GoToState(this, UsageColors.Of(metric).ToString(), false);
 
         var pacing = metric.Pacing(now);
@@ -38,8 +37,15 @@ public sealed partial class MetricCard : UserControl
             _ => "NoPacing",
         }, false);
 
+        // "Runs out around 3:40 PM", then "Back on pace at 2:10 PM if you pause".
+        var runOut = metric.RunOut(now, UsageColors.Of(metric));
+        RunOutText.Text = runOut?.Text(now) ?? "";
+        PauseText.Text = runOut?.PauseText(now) ?? "";
+        RunOutRow.Visibility = runOut is null ? Visibility.Collapsed : Visibility.Visible;
+
         // Narrator reads the card as one sentence.
         AutomationProperties.SetName(this, $"{metric.Title}: {metric.Percent} percent used"
-            + (pacing is null ? "" : $", {pacing.ExpectedUsage:0} percent at a steady pace") + $". {ResetText.Text}. {pacing?.Label}");
+            + (pacing is null ? "" : $", {pacing.ExpectedUsage:0} percent at a steady pace") + $". {ResetText.Text}. {pacing?.Label}"
+            + (runOut is null ? "" : $". {RunOutText.Text}. {PauseText.Text}"));
     }
 }

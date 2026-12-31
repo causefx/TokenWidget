@@ -43,6 +43,13 @@ public static class ResetCountdown
         return $"{local.ToString("MMM d", culture)} {time}";
     }
 
+    /// The same after a verb: "at 20:30" today, "Thu 19:00" on another day.
+    public static string At(DateTimeOffset? resetsAt, DateTimeOffset now, CultureInfo? culture = null)
+    {
+        var text = Absolute(resetsAt, now, culture);
+        return text.Length > 0 && char.IsDigit(text[0]) ? $"at {text}" : text;
+    }
+
     /// "Resets in 1h25 · 20:30".
     public static string Sentence(DateTimeOffset? resetsAt, TimeSpan window, DateTimeOffset now)
     {

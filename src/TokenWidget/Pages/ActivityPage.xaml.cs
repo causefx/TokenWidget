@@ -100,14 +100,15 @@ public sealed partial class ActivityPage : Page
             : new Thickness(0, 0, 0, UI.Space.Sm);
     }
 
-    /// Where the pace leads before the window resets.
-    public static string Pace(UsageMetric metric, DateTimeOffset now) => Pacing.TimeToLimit(metric.Bucket, metric.Window, now) switch
+    /// Where the pace leads before the window resets: the same time as on the Usage page, and like there only
+    /// once it is worth a warning. A little ahead of pace is just that.
+    public static string Pace(UsageMetric metric, DateTimeOffset now)
     {
-        null when metric.Percent == 0 => "Not used yet in this window",
-        null => "At this pace you stay under the limit",
-        { } left when left <= TimeSpan.Zero => "At the limit until it resets",
-        { } left => $"At this pace you reach the limit in {ActivityReport.Duration(left)}",
-    };
+        if (metric.Bucket.Utilization >= 100) return "At the limit until it resets";
+        if (metric.RunOut(now, UI.UsageColors.Of(metric)) is { } runOut) return $"{runOut.Text(now)} at this pace";
+        if (metric.Percent == 0) return "Not used yet in this window";
+        return metric.Pacing(now) is { Delta: >= 0.5 } ahead ? ahead.DeltaText : "At this pace you stay under the limit";
+    }
 
     private void ShowToday(ActivityReport r)
     {

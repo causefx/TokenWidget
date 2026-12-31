@@ -11,10 +11,11 @@ public sealed partial class MetricRow : UserControl
     public MetricRow() => InitializeComponent();
 
     /// A usage limit: the bar turns the warning color, then the critical one, at the levels in Settings.
-    /// The tick marks a steady pace through the window.
+    /// The tick marks a steady pace through the window. A limit that runs out before it resets says when on a second line.
     public void Show(UsageMetric metric, DateTimeOffset now)
     {
-        Show(metric.Title, metric.ResetText(now), metric.Fill, $"{metric.Percent}%", UsageColors.Of(metric).ToString());
+        var runOut = metric.RunOut(now, UsageColors.Of(metric)) is { } r ? $"\n{r.Text(now)}" : "";
+        Show(metric.Title, metric.ResetText(now) + runOut, metric.Fill, $"{metric.Percent}%", UsageColors.Of(metric).ToString());
         if (PaceMark.Expected(metric, now) is not { } pace) return;
         PaceMark.PlaceOnBar(BarHost, PaceTick, pace);
         AutomationProperties.SetName(this, $"{metric.Title}: {metric.Percent}%, {pace:0}% at a steady pace. {DetailText.Text}");

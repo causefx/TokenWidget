@@ -34,9 +34,11 @@ public static class WidgetCards
             body.Add(Header(state, now, title));
         }
 
+        // How long a pause would take to help needs a line of its own: only where the card has room for it.
+        var pauses = size == CardSize.Medium || (size == CardSize.Large && summary.Models.Count == 0);
         foreach (var metric in summary.Main)
         {
-            body.Add(MetricBlock(metric, size, now, first: body.Count == 0));
+            body.Add(MetricBlock(metric, size, now, first: body.Count == 0, pauses));
         }
 
         if (size == CardSize.Large)
@@ -77,10 +79,12 @@ public static class WidgetCards
         };
     }
 
-    /// "Session ............ 42%", the bar, then "Resets in 1h25 · On track".
-    private static JsonNode MetricBlock(UsageMetric metric, CardSize size, DateTimeOffset now, bool first)
+    /// "Session ............ 42%", the bar, then "Resets in 1h25 · On track", or "Runs out around 3:40 PM, resets in 1h25"
+    /// in the same line, since a card has little room, and where there is some, "Back on pace at 2:10 PM if you pause".
+    private static JsonNode MetricBlock(UsageMetric metric, CardSize size, DateTimeOffset now, bool first, bool pauses)
     {
         var pacing = metric.Pacing(now);
+        var runOut = metric.RunOut(now, UsageColors.Of(metric));
         var items = new JsonArray(
             new JsonObject
             {
@@ -94,11 +98,10 @@ public static class WidgetCards
             Image(BarImage.DataUri(metric.Fill, ColorFor(metric.Percent), TrackColor()))
         );
 
-        var reset = size == CardSize.Small
-            ? metric.ShortReset(now) is { Length: > 0 } r ? $"Resets in {r}" : ""
-            : metric.ResetText(now);
-        if (size != CardSize.Small && pacing is not null) reset += $" · {pacing.Label}";
-        if (reset.Length > 0) items.Add(Text(reset, subtle: true, size: "Small", spacing: "Small"));
+        var reset = size == CardSize.Small || runOut is not null ? metric.Outlook(now, UsageColors.Of(metric))
+            : metric.ResetText(now) + (pacing is null ? "" : $" · {pacing.Label}");
+        if (reset.Length > 0) items.Add(Text(reset, subtle: runOut is null, size: "Small", spacing: "Small"));
+        if (runOut is not null && pauses) items.Add(Text(runOut.PauseText(now), subtle: true, size: "Small", spacing: "None"));
 
         return new JsonObject
         {

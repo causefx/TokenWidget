@@ -6,6 +6,7 @@ namespace TokenWidget;
 /// in an empty store. Shapes follow real answers of the usage endpoint (December 2026).
 ///   APP_SEED=1 or pro     a Pro plan: session and weekly, credits off, the week's shares
 ///   APP_SEED=max-models   a Max plan with Sonnet, Opus and Fable weekly limits and credits on
+///   APP_SEED=hot          a Max plan used too fast: the session, the week and Opus run out before they reset
 ///   APP_SEED=ultra        Claude Ultra: a weekly limit and no 5-hour window
 ///   APP_SEED=accounts     two accounts: Personal on Pro, and Work on a Max plan with model limits
 ///   APP_SEED=empty        nothing: the empty state
@@ -174,6 +175,15 @@ public static class SeedData
                  "limits":[{"kind":"weekly_scoped","percent":34,"resets_at":"{{week}}","scope":{"model":{"display_name":"Sonnet"} } },
                            {"kind":"weekly_scoped","percent":61,"resets_at":"{{week}}","scope":{"model":{"display_name":"Opus"} } },
                            {"kind":"weekly_scoped","percent":88,"resets_at":"{{week}}","scope":{"model":{"display_name":"Fable"} } }],
+                 "extra_usage":{"is_enabled":true,"monthly_limit":5000,"used_credits":1240,"utilization":24.8,"currency":"USD","disabled_reason":null},
+                 {{breakdown}} }
+                """,
+            "hot" => $$"""
+                {"five_hour":{"utilization":81.0,"resets_at":"{{At(TimeSpan.FromMinutes(140))}}"},
+                 "seven_day":{"utilization":82.0,"resets_at":"{{week}}"},
+                 "seven_day_sonnet":null,"seven_day_opus":null,
+                 "limits":[{"kind":"weekly_scoped","percent":34,"resets_at":"{{week}}","scope":{"model":{"display_name":"Sonnet"} } },
+                           {"kind":"weekly_scoped","percent":91,"resets_at":"{{week}}","scope":{"model":{"display_name":"Opus"} } }],
                  "extra_usage":{"is_enabled":true,"monthly_limit":5000,"used_credits":1240,"utilization":24.8,"currency":"USD","disabled_reason":null},
                  {{breakdown}} }
                 """,

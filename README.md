@@ -27,7 +27,9 @@ settings stay in `%LOCALAPPDATA%\TokenWidget`; delete that folder too to remove 
 ## What you get
 
 - **Window**: session and weekly rings with reset countdowns and pacing, per-model limits, extra credits.
-- **Tray**: the session (and optionally the week) as a number in the tray icon.
+  A limit you use too fast to last says when it runs out, and when you'd be back on pace if you paused.
+- **Tray**: the session (and optionally the week) as a number in the tray icon. Point at it for the
+  resets and for what runs out before them.
 - **Taskbar**: session and week next to the tray, in five styles (rings, minimal, compact, capsule,
   classic), with size, names, and a background to choose from. Turn on Clawd, Claude Code's mascot,
   and it sits before the numbers: calm, busy while Claude Code works, waving when it's your turn,

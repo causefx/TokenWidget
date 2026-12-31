@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace TokenWidget.Core.Usage;
 
 public enum PacingZone { Chill, OnTrack, Warning, Hot }
@@ -28,6 +30,23 @@ public sealed record PacingResult(double Delta, double ExpectedUsage, double Act
             };
         }
     }
+}
+
+/// A limit that runs out before it resets: when, at the pace of the window so far, and when a steady pace
+/// catches up with it if you pause now. Both rounded, since a forecast is no more exact than that: to
+/// 5 minutes, or to the hour when more than 5 hours off. In the texts a time never breaks across lines.
+public sealed record RunOut(DateTimeOffset At, DateTimeOffset BackOnPaceAt)
+{
+    /// "Runs out around 3:40 PM", or "Runs out around Thu 2:00 PM" on another day.
+    public string Text(DateTimeOffset now, CultureInfo? culture = null) => $"Runs out {When(now, culture)}";
+
+    /// "around 3:40 PM".
+    public string When(DateTimeOffset now, CultureInfo? culture = null) => $"around {Unbroken(ResetCountdown.Absolute(At, now, culture))}";
+
+    /// "Back on pace at 2:10 PM if you pause".
+    public string PauseText(DateTimeOffset now, CultureInfo? culture = null) => $"Back on pace {Unbroken(ResetCountdown.At(BackOnPaceAt, now, culture))} if you pause";
+
+    private static string Unbroken(string time) => time.Replace(' ', '\u00A0');
 }
 
 public static class Pacing
@@ -63,6 +82,28 @@ public static class Pacing
         if (elapsed < TimeSpan.FromMinutes(5)) return null;
         var left = elapsed * ((100 - bucket.Utilization) / bucket.Utilization);
         return now + left < resetsAt ? left : null;
+    }
+
+    /// When the limit runs out before it resets, or null while there is nothing to warn of. A few percent early in
+    /// a window say little about the rest of it, and most such forecasts never come true. So only once usage is
+    /// further ahead of pace than "On track" allows, or when the limit is nearly used up (critical): the end of a
+    /// window leaves no room to be that far ahead. Running out just before the reset is no news either.
+    public static RunOut? RunsOut(UsageBucket? bucket, TimeSpan window, DateTimeOffset now, bool critical)
+    {
+        if (Calculate(bucket, window, now) is not { CoolingAt: { } backOnPace } pace) return null;
+        if (pace.Zone is not (PacingZone.Warning or PacingZone.Hot) && !critical) return null;
+        if (TimeToLimit(bucket, window, now) is not { } left || left <= TimeSpan.Zero) return null;
+        var at = now + left;
+        return pace.ResetsAt - at < window * 0.02 ? null : new RunOut(Rounded(at, now), Rounded(backOnPace, now));
+    }
+
+    /// On the clock people read, so in local time, and never a time that has passed.
+    private static DateTimeOffset Rounded(DateTimeOffset at, DateTimeOffset now)
+    {
+        var step = at - now < SessionWindow ? TimeSpan.FromMinutes(5) : TimeSpan.FromHours(1);
+        var local = at.ToLocalTime();
+        var rounded = new DateTimeOffset((local.Ticks + step.Ticks / 2) / step.Ticks * step.Ticks, local.Offset);
+        return rounded > now ? rounded : rounded + step;
     }
 
     private static DateTimeOffset Min(DateTimeOffset a, DateTimeOffset b) => a < b ? a : b;

@@ -95,6 +95,29 @@ public static partial class SelfTest
         await Task.Delay(200);
         Check("the warning closes when usage is back", bar?.IsOpen == false);
 
+        // Limits used too fast say when they run out, the same everywhere; calm ones say nothing.
+        List<string> Shown(string name) => Find<MetricCard>(window.RootElement).SelectMany(Find<TextBlock>)
+            .Where(t => t.Name == name && t.Parent is FrameworkElement { Visibility: Visibility.Visible }).Select(t => t.Text).ToList();
+        Check("a calm limit says nothing about running out", Shown("RunOutText").Count == 0
+            && ActivityPage.Pace(model.Summary!.Session!, model.Now) == "At this pace you stay under the limit");
+        model.State = good with { Usage = UsageParser.Parse(SeedData.Json("hot", DateTimeOffset.UtcNow)) };
+        await Task.Delay(200);
+        var hot = model.Summary!;
+        var runOuts = hot.Main.Select(m => m.RunOut(model.Now, UsageColors.Of(m))).ToList();
+        Check("a limit used too fast says when it runs out and what a pause does, by its ring", runOuts.All(r => r is not null)
+            && Shown("RunOutText").SequenceEqual(runOuts.Select(r => r!.Text(model.Now)))
+            && Shown("PauseText").SequenceEqual(runOuts.Select(r => r!.PauseText(model.Now))), string.Join(" | ", Shown("RunOutText").Concat(Shown("PauseText"))));
+        var hotRows = Find<MetricRow>(window.RootElement).SelectMany(Find<TextBlock>).Where(t => t.Name == "DetailText" && t.Text.Contains("\nRuns out around", StringComparison.Ordinal)).ToList();
+        Check("so does a model's weekly limit, and only the one that runs out", hotRows.Count == 1, $"{hotRows.Count}: {hotRows.FirstOrDefault()?.Text.Replace('\n', '/')}");
+        Check("Activity says the same time", ActivityPage.Pace(hot.Session!, model.Now) == $"{runOuts[0]!.Text(model.Now)} at this pace", ActivityPage.Pace(hot.Session!, model.Now));
+        var hotTip = hot.TrayTip("Claude", model.Now, UsageColors.Of);
+        Check("the tray tip says it, in the length Windows shows", hotTip.Contains($"Session runs out {runOuts[0]!.When(model.Now)}", StringComparison.Ordinal)
+            && hotTip.Contains($"Week runs out {runOuts[1]!.When(model.Now)}", StringComparison.Ordinal) && hotTip.Length <= UsageSummary.TrayTipLength, hotTip.Replace("\n", " / ", StringComparison.Ordinal));
+        Check("the widget says it at every size", Enum.GetValues<CardSize>().All(size =>
+            WidgetCards.Build(model.State, size, model.Now).Split("Runs out around").Length == 3 && !WidgetCards.Build(good, size, model.Now).Contains("Runs out around", StringComparison.Ordinal)));
+        model.State = good;
+        await Task.Delay(200);
+
         // The widget card the board would get, for every size.
         foreach (var size in Enum.GetValues<CardSize>())
         {

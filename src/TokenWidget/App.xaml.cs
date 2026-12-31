@@ -321,31 +321,33 @@ public partial class App : Application
         return MascotRules.Mood(lost, fullest, worst, claude);
     }
 
-    /// "Claude · Session 42% · Week 18%" and, on a second line, when the session resets.
+    /// "Claude: Session 42% · Week 18%", then when the session resets and what runs out before it does (UsageSummary.TrayTip).
     private static void UpdateTray()
     {
         if (_tray is null) return;
         var summary = Model.Summary;
         if (_weekTray is not null)
         {
-            var week = summary?.Weekly;
-            var weekReset = week?.ShortReset(Model.Now);
             var weekWho = Model.HasSeveralAccounts ? Model.Selected.Name : "Claude";
-            _weekTray.SetTip(week is null ? "TokenWidget: no weekly usage yet" : $"{weekWho}: week {week.Percent}%{(string.IsNullOrEmpty(weekReset) ? "" : $"\nResets in {weekReset}")}");
+            _weekTray.SetTip(summary?.Weekly is not { } week ? "TokenWidget: no weekly usage yet" : string.Join("\n", new[]
+            {
+                $"{weekWho}: week {week.Percent}%",
+                week.Outlook(Model.Now, UsageColors.Of(week)),
+                week.RunOut(Model.Now, UsageColors.Of(week))?.PauseText(Model.Now),
+            }.Where(line => !string.IsNullOrEmpty(line))));
         }
         // With several accounts the tip names the one shown.
         var who = Model.HasSeveralAccounts ? Model.Selected.Name : "Claude";
-        var lines = new List<string> { summary is null ? $"TokenWidget: no usage yet{(Model.HasSeveralAccounts ? $" for {who}" : "")}" : $"{who}: {summary.TrayLine()}" };
-        if (summary?.Main.FirstOrDefault() is { } first && first.ShortReset(Model.Now) is { Length: > 0 } reset)
-            lines.Add($"{first.Title} resets in {reset}");
-        if (Model.State.Error is not null) lines.Add(Model.State.Error switch
+        var problem = Model.State.Error switch
         {
+            null => null,
             UsageErrorKind.TokenExpired => Model.Selected.Account.IsDefault ? "Sign-in expired: open Claude Code" : "Sign-in expired: open its Claude Code (CLAUDE_CONFIG_DIR)",
             UsageErrorKind.NoCredentials => Model.Selected.Account.IsDefault ? "Not signed in to Claude Code" : "Not signed in: run Claude Code with CLAUDE_CONFIG_DIR, then /login",
             UsageErrorKind.RateLimited => "Paused by Anthropic",
             _ => "Couldn't update",
-        });
-        _tray.SetTip(string.Join("\n", lines));
+        };
+        _tray.SetTip(summary?.TrayTip(who, Model.Now, UsageColors.Of, problem)
+            ?? $"TokenWidget: no usage yet{(Model.HasSeveralAccounts ? $" for {who}" : "")}{(problem is null ? "" : $"\n{problem}")}");
     }
 
     public static void ShowWindow()

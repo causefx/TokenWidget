@@ -10,9 +10,9 @@ Possible features, and a plan for showing other AI tools next to Claude, startin
 
 - [x] **1. Prices for Opus 5.6 and Sonnet 5.6** (small). Activity counted their answers as $0, because the [price table](../src/TokenWidget.Core/Activity/ModelPrices.cs#L32) ended at 5.5. Past days correct themselves, since costs are worked out fresh each time.
   - [ ] Prices for later models by themselves (small). Until then, each new model needs a line in the table from [Anthropic's price page](https://platform.claude.com/docs/en/about-claude/pricing). Claude Code keeps its own price list in `.claude.json` (`additionalModelCostsCache`); it's a private file that can change, so the table stays as the fallback.
-- [ ] **2. Run-out times** (small). Show "runs out around 15:40" and "back on pace at 14:10" by the rings, in the tray tip and in the widget.
-  - The app already works both out: [`TimeToLimit`](../src/TokenWidget.Core/Usage/Pacing.cs#L58) is used only on the Activity page, and [`CoolingAt`](../src/TokenWidget.Core/Usage/Pacing.cs#L52) nowhere.
-  - Watch out: early in a window, whole percents make the time jump, so show it only once there is enough to go on. Anthropic also sends a finer number (`utilization_precise`), which the [parser](../src/TokenWidget.Core/Usage/UsageParser.cs#L45) ignores.
+- [x] **2. Run-out times** (small). A limit used too fast to last says "Runs out around 15:40" and "Back on pace at 14:10 if you pause": by the rings, on the per-model rows, in the tray tip, in the widget and on the Activity page.
+  - It shows once the pace chip says Warning or Hot, or the limit is in its critical color. Tried on saved answers, most forecasts made earlier than that never came true.
+  - The finer number Anthropic sends (`utilization_precise`) made the times no better there, so the parser still ignores it.
 - [ ] **3. Windows notifications** (medium). A limit passes your warning or critical level, you're on pace to run out, a limit has reset, paid credits start, or a sign-in has expired. Each kind gets its own switch.
   - Start where new answers for every account arrive: [AppModel.cs:100](../src/TokenWidget/AppModel.cs#L100).
   - Then sessions: done, or needs you, with a click that jumps there. The states are [already worked out](../src/TokenWidget/AgentWatch.cs#L95), but only while the watcher strip is on.

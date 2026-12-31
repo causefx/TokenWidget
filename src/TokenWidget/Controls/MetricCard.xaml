@@ -4,7 +4,8 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <!-- A hero card: a ring with the percentage, the window's name, when it resets, and the pacing chip.
+    <!-- A hero card: a ring with the percentage, the window's name, when it resets, the pacing chip, and when
+         the limit runs out, if that is before it resets.
          Colors come from visual states with theme brushes, so they follow light, dark, and high contrast.
          The ring uses the Usage*Brush resources: Settings > Usage colors (UI/UsageColors.cs).
          The states live on the root element: VisualStateManager.GoToState only looks there. -->
@@ -67,6 +68,10 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
 
             <Grid x:Name="RingHost" Width="{StaticResource RingSize}" Height="{StaticResource RingSize}" VerticalAlignment="Center">
                 <ProgressRing
@@ -123,6 +128,18 @@
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                         Style="{StaticResource CaptionTextBlockStyle}" />
                 </StackPanel>
+            </StackPanel>
+
+            <!-- Across the whole card: the column beside the ring is too narrow for it. -->
+            <StackPanel
+                x:Name="RunOutRow"
+                Grid.Row="1"
+                Grid.ColumnSpan="2"
+                Margin="0,12,0,0"
+                Spacing="{StaticResource SpaceXs}"
+                Visibility="Collapsed">
+                <TextBlock x:Name="RunOutText" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                <TextBlock x:Name="PauseText" Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}" />
             </StackPanel>
         </Grid>
     </Border>
