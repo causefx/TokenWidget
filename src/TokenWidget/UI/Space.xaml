@@ -27,6 +27,9 @@
     <!-- GridLength, not Double: ColumnDefinition.Width only takes a GridLength. -->
     <GridLength x:Key="ListColumnWidth">320</GridLength>
     <x:Double x:Key="ContentMaxWidth">1000</x:Double>
+    <!-- The narrowest window that keeps the sidebar's names, just under the default one: in a narrower one it shrinks
+         to icons, so a page is never narrower than about 655 epx. -->
+    <x:Double x:Key="SidebarNamesMinWidth">976</x:Double>
     <x:Double x:Key="EmptyStateGlyphSize">48</x:Double>
 
     <!-- Usage page: the hero ring, and the bar and percentage columns of a list row. -->

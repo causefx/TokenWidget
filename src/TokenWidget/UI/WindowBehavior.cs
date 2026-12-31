@@ -26,6 +26,10 @@ public static class WindowBehavior
             size.Width, size.Height));
     }
 
+    /// Makes the window this wide, in epx, and leaves its height.
+    public static void SetWidth(this Window window, double width) =>
+        window.AppWindow.Resize(new SizeInt32((int)Math.Round(width * window.Scale()), window.AppWindow.Size.Height));
+
     /// The smallest size the layout still works at, in epx.
     public static void MinimumSize(this Window window, int width, int height)
     {

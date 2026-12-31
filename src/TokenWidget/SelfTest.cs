@@ -694,7 +694,8 @@ public static partial class SelfTest
         Check("Settings says how to get the widget", widgetCard?.Description is string w && w.Length > 0, widgetCard?.Description?.ToString() ?? "no card");
         window.Show("settings-usage");
         await Task.Delay(300);
-        Check("Settings shows the Claude Code folder",Find<TextBlock>(window.RootElement).Any(t => t.Text.Contains(".claude", StringComparison.OrdinalIgnoreCase) || t.Text.Contains("CLAUDE_CONFIG_DIR", StringComparison.Ordinal)));
+        Check("Settings shows the Claude Code folder", Find<TextBlock>(window.RootElement).Any(t => t.Text.Contains(".claude", StringComparison.OrdinalIgnoreCase) || t.Text.Contains("CLAUDE_CONFIG_DIR", StringComparison.Ordinal)));
+        await CheckWidthsAsync(window, model);
 
         AgentLog.Line(_failures == 0 ? $"SELFTEST PASS {_count} checks" : $"SELFTEST FAIL {_failures} of {_count} checks");
         AgentLog.Exit(_failures == 0 ? 0 : 1);

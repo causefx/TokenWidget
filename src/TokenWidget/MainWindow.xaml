@@ -28,13 +28,15 @@
             </TitleBar.IconSource>
         </TitleBar>
 
+        <!-- Auto: a narrow window takes its room from the sidebar, which shrinks to icons, not from the page. -->
         <NavigationView
             x:Name="Nav"
             Grid.Row="1"
+            ExpandedModeThresholdWidth="{StaticResource SidebarNamesMinWidth}"
             IsBackButtonVisible="Collapsed"
             IsPaneToggleButtonVisible="False"
             IsSettingsVisible="False"
-            PaneDisplayMode="Left"
+            PaneDisplayMode="Auto"
             SelectionChanged="OnNavigationChanged">
             <Frame x:Name="ContentFrame" />
         </NavigationView>

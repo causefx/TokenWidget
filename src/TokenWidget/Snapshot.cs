@@ -9,7 +9,8 @@ namespace TokenWidget;
 
 /// Screenshot mode for agents.
 ///   $env:APP_STORE="$env:TEMP\test.db"; $env:APP_SNAPSHOT="$env:TEMP\shots"; TokenWidget.exe
-/// writes <page>-light.png and <page>-dark.png for every SidebarPage and every Settings pane, then quits.
+/// writes <page>-light.png and <page>-dark.png for every SidebarPage and every Settings pane, and the pages again in
+/// the smallest window (<page>-narrow-*.png), then quits.
 /// Each PNG gets a <page>-<mode>-layout.json with the grid probes (tools/check-layout.ps1).
 /// APP_SNAPSHOT_PAGES=usage,settings limits the pages: "settings" takes every pane, "settings-taskbar" one. APP_ACCENT=<id> shows another accent, APP_COLORS=<id> other usage colors.
 public static class Snapshot
@@ -46,6 +47,7 @@ public static class Snapshot
             window.ApplyTheme(mode);
             foreach (var page in pages)
             {
+                var size = window.AppWindow.Size;
                 window.Show(page);
                 await Task.Delay(800);
                 window.DrawGridOverlay();
@@ -65,20 +67,25 @@ public static class Snapshot
                     pageScroller.ChangeView(null, 0, null, true);
                     await Task.Delay(200);
 
-                    // And in a narrow window, where the tiles go two by two and the charts stack.
-                    var size = window.AppWindow.Size;
-                    var scale = window.RootElement.XamlRoot?.RasterizationScale ?? 1;
-                    window.AppWindow.Resize(new((int)(900 * scale), size.Height));
+                    // And with the sidebar as icons, which leaves room for four tiles in a row and the charts side by side.
+                    window.SetWidth(900);
                     await Task.Delay(800);
-                    await CaptureAsync(window, Path.Combine(dir, $"{page}-narrow-{mode}.png"));
+                    await CaptureAsync(window, Path.Combine(dir, $"{page}-columns-{mode}.png"));
                     if (SelfTest.Find<Microsoft.UI.Xaml.Controls.Grid>(window.RootElement).FirstOrDefault(g => g.Name == "ChartsGrid") is { } charts)
                     {
                         charts.StartBringIntoView(new Microsoft.UI.Xaml.BringIntoViewOptions { AnimationDesired = false, VerticalAlignmentRatio = 0 });
                         await Task.Delay(400);
-                        await CaptureAsync(window, Path.Combine(dir, $"{page}-narrow-2-{mode}.png"));
+                        await CaptureAsync(window, Path.Combine(dir, $"{page}-columns-2-{mode}.png"));
                     }
-                    window.AppWindow.Resize(size);
                     pageScroller.ChangeView(null, 0, null, true);
+                }
+                // The pages in the smallest window. The Settings panes get the same width there.
+                if (SidebarPages.FromId(page) is not null)
+                {
+                    window.SetWidth(MainWindow.SmallestWidth);
+                    await Task.Delay(800);
+                    await CaptureAsync(window, Path.Combine(dir, $"{page}-narrow-{mode}.png"));
+                    window.AppWindow.Resize(size);
                     await Task.Delay(400);
                 }
                 if (!expanders.TryGetValue(page, out var open)) continue;

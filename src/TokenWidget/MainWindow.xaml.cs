@@ -9,6 +9,9 @@ namespace TokenWidget;
 
 public sealed partial class MainWindow : Window
 {
+    /// In epx, with the frame.
+    public const int DefaultWidth = 1000, SmallestWidth = 720;
+
     public MainWindow(AppModel model)
     {
         Model = model;
@@ -20,8 +23,8 @@ public sealed partial class MainWindow : Window
         // Standard (32 epx) caption buttons, like Windows Settings: Tall ones fill the whole 48 epx bar
         // and their hover looks oversized next to the pane toggle.
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Standard;
-        this.SizeAndCenter(1000, 760);
-        this.MinimumSize(720, 480);
+        this.SizeAndCenter(DefaultWidth, 760);
+        this.MinimumSize(SmallestWidth, 480);
         ApplyTheme(Prefs.Current.Theme);
 
         foreach (var page in Enum.GetValues<SidebarPage>())
@@ -52,6 +55,7 @@ public sealed partial class MainWindow : Window
             });
         }
         Nav.MenuItems.Add(_settingsItem);
+        Nav.RegisterPropertyChangedCallback(NavigationView.IsPaneOpenProperty, (_, _) => OnPaneOpenChanged());
         Show(model.Page.Id());
     }
 
@@ -66,8 +70,9 @@ public sealed partial class MainWindow : Window
         var target = Nav.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (string)i.Tag == id)
             ?? _settingsItem.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (string)i.Tag == id);
         if (target is null) return;
-        // A pane inside a closed Settings list would be selected out of sight.
-        if (_settingsItem.MenuItems.Contains(target)) _settingsItem.IsExpanded = true;
+        // A pane inside a closed Settings list would be selected out of sight. Next to the icons the list would pop up:
+        // there it waits for the sidebar to open.
+        if (_settingsItem.MenuItems.Contains(target) && Nav.IsPaneOpen) _settingsItem.IsExpanded = true;
         if (!ReferenceEquals(Nav.SelectedItem, target)) Nav.SelectedItem = target;
     }
 
@@ -118,4 +123,16 @@ public sealed partial class MainWindow : Window
     }
 
     private void OnPaneToggleRequested(TitleBar sender, object args) => Nav.IsPaneOpen = !Nav.IsPaneOpen;
+
+    /// WinUI closes the Settings list with the sidebar and opens it again with it, but only if it was open: a pane
+    /// opened next to the icons would stay selected out of sight.
+    private void OnPaneOpenChanged()
+    {
+        if (!Nav.IsPaneOpen) return;
+        // Once the sidebar has opened: a moment earlier, the list would pop up next to the icon.
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (Nav.IsPaneOpen && ShownSettings is not null) _settingsItem.IsExpanded = true;
+        });
+    }
 }
