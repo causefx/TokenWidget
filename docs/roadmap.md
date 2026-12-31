@@ -1,6 +1,6 @@
 # TokenWidget roadmap
 
-Possible features, and a plan for showing other AI tools next to Claude, starting with Google's Antigravity. Written on 2026-12-31 at commit `f5b85f4`. Nothing here is built yet: tick a box when it ships.
+Possible features, and a plan for showing other AI tools next to Claude, starting with Google's Antigravity. Written on 2026-12-31 at commit `f5b85f4`. Tick a box when it's done.
 
 - **Sizes:** small is a few files, medium adds settings, tests and snapshots, large is a project in several steps.
 - **Code links** point to the lines as they were at that commit.
@@ -8,9 +8,8 @@ Possible features, and a plan for showing other AI tools next to Claude, startin
 
 ## Do these first
 
-- [ ] **1. Prices for Opus 5.6 and Sonnet 5.6** (small). Activity counts their answers as $0, because the [price table](../src/TokenWidget.Core/Activity/ModelPrices.cs#L32) ends at 5.5. Past days correct themselves once the prices are in.
-  - Add `["claude-opus-5-6"] = new(4, 20, 0.20)` and `["claude-sonnet-5-6"] = new(2, 10, 0.10)`, from [Anthropic's price page](https://platform.claude.com/docs/en/about-claude/pricing), with a test.
-  - For later models, Claude Code keeps its own price list in `.claude.json` (`additionalModelCostsCache`). It's a private file that can change, so the table stays as the fallback.
+- [x] **1. Prices for Opus 5.6 and Sonnet 5.6** (small). Activity counted their answers as $0, because the [price table](../src/TokenWidget.Core/Activity/ModelPrices.cs#L32) ended at 5.5. Past days correct themselves, since costs are worked out fresh each time.
+  - [ ] Prices for later models by themselves (small). Until then, each new model needs a line in the table from [Anthropic's price page](https://platform.claude.com/docs/en/about-claude/pricing). Claude Code keeps its own price list in `.claude.json` (`additionalModelCostsCache`); it's a private file that can change, so the table stays as the fallback.
 - [ ] **2. Run-out times** (small). Show "runs out around 15:40" and "back on pace at 14:10" by the rings, in the tray tip and in the widget.
   - The app already works both out: [`TimeToLimit`](../src/TokenWidget.Core/Usage/Pacing.cs#L58) is used only on the Activity page, and [`CoolingAt`](../src/TokenWidget.Core/Usage/Pacing.cs#L52) nowhere.
   - Watch out: early in a window, whole percents make the time jump, so show it only once there is enough to go on. Anthropic also sends a finer number (`utilization_precise`), which the [parser](../src/TokenWidget.Core/Usage/UsageParser.cs#L45) ignores.

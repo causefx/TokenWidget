@@ -69,6 +69,19 @@ public class ModelPriceTests
         Assert.Equal(0.03, ModelPrices.Cost(E("claude-opus-5-5", web: 3))!.Value, 6);
     }
 
+    /// Dollars for 1M of each kind, as on Anthropic's price page.
+    [Theory]
+    [InlineData("claude-opus-5-6", 4, 20, 0.20, 5, 8)]
+    [InlineData("claude-sonnet-5-6", 2, 10, 0.10, 2.50, 4)]
+    public void FiveSixPrices(string model, double input, double output, double read, double write5m, double write1h)
+    {
+        Assert.Equal(input, ModelPrices.Cost(E(model, input: 1_000_000))!.Value, 6);
+        Assert.Equal(output, ModelPrices.Cost(E(model, output: 1_000_000))!.Value, 6);
+        Assert.Equal(read, ModelPrices.Cost(E(model, read: 1_000_000))!.Value, 6);
+        Assert.Equal(write5m, ModelPrices.Cost(E(model, w5: 1_000_000))!.Value, 6);
+        Assert.Equal(write1h, ModelPrices.Cost(E(model, w1: 1_000_000))!.Value, 6);
+    }
+
     [Fact]
     public void HaikuCostsMoreAboveAHundredThousandTokens()
     {
